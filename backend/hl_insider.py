@@ -44,6 +44,7 @@ MAJOR_VOL_USD = 100e6          # main-dex coins above this daily volume are skip
 DEDUPE_S = 7 * 86400
 REFRESH_MARKETS_S = 6 * 3600
 STALE_FEED_S = 15 * 60
+FRESH_MONEY_H = 48            # Telegram only when money came in shortly before the bet
 MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
 
 _state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 0, "last_stale_alert": 0.0}
@@ -105,6 +106,9 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
     """Fresh + concentrated + still holding? Returns the flag record or None."""
     ledger = await _info(c, {"type": "userNonFundingLedgerUpdates", "user": user, "startTime": 0})
     first = min((e["time"] for e in ledger), default=None)
+    last_in = max((e["time"] for e in ledger), default=None)
+    # realized PnL from other markets in the last 48h: a trader rolling winnings into the next
+    # bet (2026-11-30 SNXX case) looks fresh+concentrated but is not "deposit, then bet"
     age_d = (time.time() * 1000 - first) / 86400_000 if first else None
     if age_d is None or age_d > FRESH_DAYS:
         return None
@@ -122,7 +126,13 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
     deposits = sum(float(e["delta"].get("usdc") or e["delta"].get("usdcValue") or e["delta"].get("amount") or 0)
                    for e in ledger if e["delta"].get("type") in ("deposit", "send", "spotTransfer", "accountClassTransfer")
                    and e["delta"].get("destination", user).lower() == user.lower())
+    now_ms = time.time() * 1000
+    rolled = sum(float(f.get("closedPnl", 0)) for f in fills if f["coin"] != coin and f["time"] > now_ms - 48 * 3600_000)
+    hrs_dep = round((now_ms - last_in) / 3600_000, 1) if last_in else None
+    fresh_money = hrs_dep is not None and hrs_dep <= FRESH_MONEY_H
     return {"event": "FLAG", "ts": _now_iso(), "t_ms": int(time.time() * 1000), "user": user, "coin": coin,
+            "hours_since_last_deposit": hrs_dep, "rolled_pnl_48h": round(rolled),
+            "pattern": "deposit_then_bet" if fresh_money else "rolling_winnings",
             "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
             "net_6h_usd": round(net_usd), "pct_of_oi": round(pos_usd / m["oi_usd"] * 100, 1) if m["oi_usd"] else None,
             "wallet_age_days": round(age_d, 1), "coins_traded": sorted(coins), "deposits_usd": round(deposits),
@@ -140,7 +150,7 @@ async def _alert(rec: Dict):
                f"<b>{_esc(coin)}</b> {rec['side'].upper()} ${rec['position_usd']:,} "
                f"({rec['pct_of_oi']}% van open interest) @ {rec['px']}\n"
                f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
-               f"Gestort ~${rec['deposits_usd']:,}\n"
+               f"Gestort ~${rec['deposits_usd']:,}, laatste storting {rec['hours_since_last_deposit']}u voor de trade\n"
                f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">markt</a> · "
                f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
                f"<i>Alleen detectie; uitkomst na 24u/72u volgt in het dashboard.</i>")
@@ -190,7 +200,8 @@ async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
             _state["flags"] += 1
             _append(rec)
             logger.warning(f"hl_insider FLAG {coin} {rec['side']} ${rec['position_usd']:,} wallet {rec['wallet_age_days']}d")
-            await _alert(rec)
+            if rec["pattern"] == "deposit_then_bet":
+                await _alert(rec)  # rolling_winnings: journal + outcomes only, no Telegram
 
 
 def _prune():
@@ -271,18 +282,21 @@ async def check_outcomes_and_health():
                 continue
             move = (px / r["px"] - 1) * 100 * (1 if r["side"] == "long" else -1)
             _append({"event": "OUTCOME", "ts": _now_iso(), "flag_ts": r["ts"], "coin": r["coin"], "user": r["user"],
-                     "horizon_h": h, "px": px, "move_in_flag_direction_pct": round(move, 2)})
+                     "horizon_h": h, "px": px, "move_in_flag_direction_pct": round(move, 2),
+                     "pattern": r.get("pattern", "deposit_then_bet")})
 
 
 def get_status() -> Dict:
     j = _read()
     flags = [r for r in j if r.get("event") == "FLAG"]
     outs = [r for r in j if r.get("event") == "OUTCOME"]
-    def summ(h):
-        x = [r["move_in_flag_direction_pct"] for r in outs if r["horizon_h"] == h]
+    def summ(h, pattern=None):
+        x = [r["move_in_flag_direction_pct"] for r in outs if r["horizon_h"] == h
+             and (pattern is None or r.get("pattern", "deposit_then_bet") == pattern)]
         return {"n": len(x), "mean_pct": round(sum(x) / len(x), 2) if x else None,
                 "right_direction": sum(1 for v in x if v > 0)}
     return {"feed": {"markets": _state["subs"], "seconds_since_last_msg": round(time.time() - _state["last_msg"]) if _state["last_msg"] else None,
                      "candidates_since_start": _state["candidates"], "flags_since_start": _state["flags"]},
             "n_flags": len(flags), "outcome_24h": summ(24), "outcome_72h": summ(72),
+            "by_pattern": {p: {"24h": summ(24, p), "72h": summ(72, p)} for p in ("deposit_then_bet", "rolling_winnings")},
             "flags": flags[-30:][::-1], "outcomes": outs[-30:][::-1]}
