@@ -524,6 +524,9 @@ async def lifespan(app: FastAPI):
                       id='sharp_follow_poll_job', max_instances=1, coalesce=True)
     scheduler.add_job(sharp_follow.resolve, 'interval', minutes=30,
                       id='sharp_follow_resolve_job', max_instances=1, coalesce=True)
+    from . import market_leaders
+    scheduler.add_job(market_leaders.run_daily, 'cron', hour=12, minute=10, id='market_leaders_job',
+                      max_instances=1, coalesce=True)
     from . import oai_tracker
     scheduler.add_job(oai_tracker.run_daily, 'cron', hour=12, minute=5, id='oai_tracker_job',
                       max_instances=1, coalesce=True)
