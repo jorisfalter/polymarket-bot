@@ -46,6 +46,7 @@ REFRESH_MARKETS_S = 6 * 3600
 STALE_FEED_S = 15 * 60
 FRESH_MONEY_H = 48            # Telegram only when money came in shortly before the bet
 MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
+SERVICE_MIN_DESTS = 50         # funder that sent to this many wallets = exchange/app, not a person
 
 _state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 0, "last_stale_alert": 0.0}
 _markets: Dict[str, Dict] = {}            # coin -> {"oi_usd", "px", "dex"}
@@ -160,6 +161,14 @@ async def _funder(c: httpx.AsyncClient, user: str, ledger: List[Dict]) -> Option
     src = max(amt, key=amt.get)
     led = await _info(c, {"type": "userNonFundingLedgerUpdates", "user": src, "startTime": 0})
     first = min((e["time"] for e in led), default=None)
+    # 2026-11-30 io:MU case: the "funder" sent to 14,366 wallets = an exchange/app hot wallet;
+    # says nothing about who the trader is. One ledger page is enough to see that pattern.
+    dests = {(e["delta"].get("destination") or "").lower() for e in led
+             if (e["delta"].get("user") or "").lower() == src and e["delta"].get("destination")}
+    if len(dests) >= SERVICE_MIN_DESTS:
+        return {"source": "service", "address": src, "sent_usd": round(amt[src]),
+                "distinct_recipients_seen": len(dests),
+                "age_days": round((time.time() * 1000 - first) / 86400_000, 1) if first else None}
     st = await _info(c, {"type": "clearinghouseState", "user": src})
     fills = await _info(c, {"type": "userFills", "user": src})
     vol = defaultdict(float)
@@ -178,6 +187,10 @@ def _funder_line(f: Optional[Dict]) -> str:
     from .integrations import _esc
     if not f:
         return ""
+    if f.get("source") == "service":
+        return (f"🏦 Geld via een <b>dienst/app</b> "
+                f"<a href=\"https://hypurrscan.io/address/{f['address']}\">{f['address'][:8]}…</a> "
+                f"(stuurt naar {f['distinct_recipients_seen']}+ wallets): bron niet herleidbaar\n")
     if f.get("source") != "hyperliquid_wallet":
         return "Geld van buiten Hyperliquid (bridge/beurs)\n"
     pos = ", ".join(f"{p['side']} {p['coin']} ${p['usd']:,}" for p in f.get("positions", [])) or "geen open posities"
