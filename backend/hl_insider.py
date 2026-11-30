@@ -130,7 +130,13 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
     rolled = sum(float(f.get("closedPnl", 0)) for f in fills if f["coin"] != coin and f["time"] > now_ms - 48 * 3600_000)
     hrs_dep = round((now_ms - last_in) / 3600_000, 1) if last_in else None
     fresh_money = hrs_dep is not None and hrs_dep <= FRESH_MONEY_H
+    try:
+        funder = await _funder(c, user, ledger)
+    except Exception as e:
+        logger.debug(f"hl_insider: funder lookup failed: {e}")
+        funder = None
     return {"event": "FLAG", "ts": _now_iso(), "t_ms": int(time.time() * 1000), "user": user, "coin": coin,
+            "funder": funder,
             "hours_since_last_deposit": hrs_dep, "rolled_pnl_48h": round(rolled),
             "pattern": "deposit_then_bet" if fresh_money else "rolling_winnings",
             "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
@@ -139,9 +145,52 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
             "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"])}
 
 
+async def _funder(c: httpx.AsyncClient, user: str, ledger: List[Dict]) -> Optional[Dict]:
+    """Where did the money come from? An internal Hyperliquid 'send' from an existing account
+    (2026-11-30 xyz:ANT case: a 25-day-old ETH whale sent $6M to a brand-new wallet 4 minutes
+    before a $5M short) means the 'fresh wallet' is a side wallet of a known trader."""
+    sends = [e["delta"] for e in ledger if e["delta"].get("type") == "send"
+             and (e["delta"].get("destination") or "").lower() == user.lower() and e["delta"].get("user")]
+    if not sends:
+        kinds = sorted({e["delta"].get("type") for e in ledger})
+        return {"source": "external", "ledger_types": kinds}
+    amt = defaultdict(float)
+    for d in sends:
+        amt[d["user"].lower()] += float(d.get("usdcValue") or d.get("amount") or 0)
+    src = max(amt, key=amt.get)
+    led = await _info(c, {"type": "userNonFundingLedgerUpdates", "user": src, "startTime": 0})
+    first = min((e["time"] for e in led), default=None)
+    st = await _info(c, {"type": "clearinghouseState", "user": src})
+    fills = await _info(c, {"type": "userFills", "user": src})
+    vol = defaultdict(float)
+    for f in fills:
+        vol[f["coin"]] += float(f["px"]) * float(f["sz"])
+    positions = [{"coin": p["position"]["coin"], "usd": round(float(p["position"]["positionValue"])),
+                  "side": "long" if float(p["position"]["szi"]) > 0 else "short"} for p in st["assetPositions"]]
+    return {"source": "hyperliquid_wallet", "address": src, "sent_usd": round(amt[src]),
+            "age_days": round((time.time() * 1000 - first) / 86400_000, 1) if first else None,
+            "account_value": round(float(st["marginSummary"]["accountValue"])),
+            "top_coins": [k for k, _ in sorted(vol.items(), key=lambda kv: -kv[1])[:5]],
+            "positions": positions[:5]}
+
+
+def _funder_line(f: Optional[Dict]) -> str:
+    from .integrations import _esc
+    if not f:
+        return ""
+    if f.get("source") != "hyperliquid_wallet":
+        return "Geld van buiten Hyperliquid (bridge/beurs)\n"
+    pos = ", ".join(f"{p['side']} {p['coin']} ${p['usd']:,}" for p in f.get("positions", [])) or "geen open posities"
+    return (f"💰 Geld van een <b>bestaande HL-wallet</b> "
+            f"<a href=\"https://hypurrscan.io/address/{f['address']}\">{f['address'][:8]}…</a>: "
+            f"{f['age_days']} dagen oud, account ${f['account_value']:,}, "
+            f"handelde vooral {_esc(', '.join(f.get('top_coins') or ['niets']))}; nu: {_esc(pos)}\n")
+
+
 async def _alert(rec: Dict):
     today = rec["ts"][:10]
-    if sum(1 for r in _read() if r.get("event") == "FLAG" and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
+    if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
+           and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
         return
     try:
         from .integrations import send_telegram, _esc
@@ -151,6 +200,7 @@ async def _alert(rec: Dict):
                f"({rec['pct_of_oi']}% van open interest) @ {rec['px']}\n"
                f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
                f"Gestort ~${rec['deposits_usd']:,}, laatste storting {rec['hours_since_last_deposit']}u voor de trade\n"
+               f"{_funder_line(rec.get('funder'))}"
                f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">markt</a> · "
                f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
                f"<i>Alleen detectie; uitkomst na 24u/72u volgt in het dashboard.</i>")
@@ -250,6 +300,56 @@ async def run_forever():
                 await asyncio.sleep(30)
 
 
+FOLLOW_DAYS = 7
+GROW_FACTOR = 2.0
+
+
+async def _follow_up(c: httpx.AsyncClient, j: List[Dict]):
+    """Telegram-flagged wallets: report when the position doubles (or doubles again) and when it
+    is closed, with the realized result. Joris 2026-11-30: "ik wil dit soort info niet missen"
+    (the ANT short went from $5M to $10M within an hour of the flag)."""
+    cutoff = (time.time() - FOLLOW_DAYS * 86400) * 1000
+    for f in [r for r in j if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
+              and r["t_ms"] > cutoff]:
+        fol = [r for r in j if r.get("event") == "FOLLOW" and r["flag_ts"] == f["ts"]]
+        if any(r["kind"] == "closed" for r in fol):
+            continue
+        base = max([f["position_usd"]] + [r["position_usd"] for r in fol if r["kind"] == "grow"])
+        dex = f["coin"].split(":")[0] if ":" in f["coin"] else ""
+        st = await _info(c, {"type": "clearinghouseState", "user": f["user"], **({"dex": dex} if dex else {})})
+        p = next((x["position"] for x in st["assetPositions"] if x["position"]["coin"] == f["coin"]), None)
+        szi = float(p["szi"]) if p else 0.0
+        same_side = szi != 0 and (szi > 0) == (f["side"] == "long")
+        link = (f"<a href=\"https://app.hyperliquid.xyz/trade/{f['coin']}\">markt</a> · "
+                f"<a href=\"https://hypurrscan.io/address/{f['user']}\">wallet</a>")
+        if same_side:
+            usd = round(float(p["positionValue"]))
+            if usd < base * GROW_FACTOR:
+                continue
+            rec = {"event": "FOLLOW", "kind": "grow", "ts": _now_iso(), "flag_ts": f["ts"], "coin": f["coin"],
+                   "user": f["user"], "position_usd": usd, "entry_px": float(p["entryPx"]),
+                   "unrealized_pnl": round(float(p["unrealizedPnl"]))}
+            msg = (f"📈 <b>Gemelde wallet bouwt bij</b>: {f['coin']} {f['side'].upper()} nu ${usd:,} "
+                   f"(was ${base:,}), gem. instap {rec['entry_px']}, ongerealiseerd ${rec['unrealized_pnl']:,}\n{link}")
+        else:
+            fills = await _info(c, {"type": "userFillsByTime", "user": f["user"],
+                                    "startTime": f["t_ms"] - NET_WINDOW_S * 1000})
+            pnl = sum(float(x.get("closedPnl", 0)) - float(x.get("fee", 0)) for x in fills if x["coin"] == f["coin"])
+            rec = {"event": "FOLLOW", "kind": "closed", "ts": _now_iso(), "flag_ts": f["ts"], "coin": f["coin"],
+                   "user": f["user"], "position_usd": 0, "realized_pnl": round(pnl),
+                   "flipped": szi != 0}
+            hours = round((time.time() * 1000 - f["t_ms"]) / 3600_000, 1)
+            msg = (f"🏁 <b>Gemelde wallet heeft gesloten</b>: {f['coin']} {f['side'].upper()} na {hours}u, "
+                   f"gerealiseerd ${rec['realized_pnl']:,}{' (nu omgedraaid)' if rec['flipped'] else ''}\n{link}")
+        _append(rec)
+        j.append(rec)
+        try:
+            from .integrations import send_telegram
+            await send_telegram(msg, disable_web_page_preview=True)
+        except Exception as e:
+            logger.warning(f"hl_insider: telegram failed: {e}")
+
+
 async def check_outcomes_and_health():
     """Scheduler job (every 30 min): 24h/72h outcomes; alert once a day if the feed is dead."""
     now = time.time()
@@ -263,6 +363,11 @@ async def check_outcomes_and_health():
         except Exception:
             pass
     j = _read()
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            await _follow_up(c, j)
+    except Exception as e:
+        logger.warning(f"hl_insider: follow-up failed: {e}")
     done = {(r["flag_ts"], r["horizon_h"]) for r in j if r.get("event") == "OUTCOME"}
     due = [(r, h) for r in j if r.get("event") == "FLAG" for h in (24, 72)
            if (r["ts"], h) not in done and now * 1000 >= r["t_ms"] + h * 3600_000]
