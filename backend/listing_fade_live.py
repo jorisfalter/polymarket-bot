@@ -35,6 +35,18 @@ EXIT_SLIPPAGE = 0.05    # exits must fill; retried every cycle until flat
 # triggers at +20%, so a gap past it loses at most the leg margin (~$5.50).
 
 
+# warnings for Telegram that have no journal record (stuck exit, failed step); drained by
+# listing_fade.run_cycle, deduped per key per day
+ALERTS: List[str] = []
+_alerted: Dict[str, float] = {}
+
+
+def _warn(key: str, text: str):
+    if time.time() - _alerted.get(key, 0) > 86400:
+        _alerted[key] = time.time()
+        ALERTS.append(text)
+
+
 def enabled() -> bool:
     import platform  # only the VPS container (Linux) trades; a Mac dev run never does
     return (os.environ.get("LISTING_FADE_LIVE") == "1" and platform.system() == "Linux"
@@ -185,6 +197,7 @@ def _exit(info, ex, account: str, live: Dict, reason: str) -> Optional[Dict]:
     left = _flatten(info, ex, account, [coin, "BTC"])
     if left:
         logger.error(f"listing_fade LIVE exit {coin}: still open {left}, retrying next cycle")
+        _warn(f"stuck:{coin}", f"exit {coin} lukt niet, nog open: {left} (probeert elke 2 min opnieuw)")
         return None
     if live.get("stop_oid"):
         try:
@@ -240,6 +253,7 @@ def step(journal: List[Dict], append, now_ms: int):
             logger.warning(f"listing_fade LIVE EXIT {live['coin']} ({reason}): {rec.get('pnl_usd')} USD")
         except Exception as e:
             logger.error(f"listing_fade live exit {live['coin']} failed: {e}")
+            _warn(f"exitfail:{live['coin']}", f"exit {live['coin']} faalt: {str(e)[:150]}")
 
     # orphan sweep: the bot is the only trader on this account, so with no live episode open
     # every position is an orphan (failed flatten, crash, false stop read): close it, every cycle
@@ -254,6 +268,7 @@ def step(journal: List[Dict], append, now_ms: int):
                     return  # do not open anything new while something is stuck
         except Exception as e:
             logger.error(f"listing_fade live orphan sweep failed: {e}")
+            _warn("sweep", f"orphan-check faalt: {str(e)[:150]}")
             return
 
     for r in todo_enter:

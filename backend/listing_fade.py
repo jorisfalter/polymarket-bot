@@ -195,9 +195,48 @@ async def run_cycle(live: bool = False):
     try:
         import asyncio
         from . import listing_fade_live
-        await asyncio.to_thread(listing_fade_live.step, _read(), _append, int(time.time() * 1000))
+        written: List[Dict] = []
+
+        def _append_and_keep(rec: Dict):
+            _append(rec)
+            written.append(rec)
+
+        try:
+            await asyncio.to_thread(listing_fade_live.step, _read(), _append_and_keep, int(time.time() * 1000))
+        except Exception as e:
+            logger.error(f"listing_fade live step failed: {e}")
+            listing_fade_live._warn("step", f"live-stap faalt: {str(e)[:150]}")
+        msgs = [_live_msg(r) for r in written if r.get("event") != "LIVE_ATTEMPT"]
+        msgs += [f"⚠️ <b>Listing-fade LIVE</b>: {m}" for m in listing_fade_live.ALERTS]
+        listing_fade_live.ALERTS.clear()
+        if msgs:
+            from .integrations import send_telegram
+            for m in msgs:
+                await send_telegram(m, disable_web_page_preview=True)
     except Exception as e:
-        logger.error(f"listing_fade live step failed: {e}")
+        logger.error(f"listing_fade live alerts failed: {e}")
+
+
+def _live_msg(r: Dict) -> str:
+    """Telegram text for a live journal record (real money: Joris wants every one, 2026-11-30)."""
+    from .integrations import _esc
+    coin, ev = r.get("coin") or "", r["event"]
+    link = f'<a href="https://app.hyperliquid.xyz/trade/{coin}">{_esc(coin)}</a>' if coin else ""
+    if ev == "LIVE_ENTER":
+        return (f"💸 <b>Listing-fade LIVE: short {link}</b>\n"
+                f"{r['short_sz']} @ {r['short_px']} (mid {r['mid_at_order']}, slippage {r['slippage_pct']}%)\n"
+                f"Hedge: long {r['btc_sz']} BTC @ {r['btc_px']:,}\n"
+                f"Stop @ {r['stop_trigger']} (+20%), sluit na 24u. Equity ${r['equity_before']}")
+    if ev == "LIVE_EXIT":
+        return (f"{'✅' if r.get('pnl_usd', 0) > 0 else '🔻'} <b>Listing-fade LIVE: gesloten {link}</b> ({_esc(r.get('reason', ''))})\n"
+                f"Netto ${r.get('pnl_usd')} (resultaat {r.get('closed_pnl')}, kosten {r.get('fees')}, funding {r.get('funding')})\n"
+                f"Equity nu ${r.get('equity_after')}")
+    if ev == "LIVE_ORPHAN":
+        return (f"⚠️ <b>Listing-fade LIVE: onbekende positie gesloten</b>\n{_esc(str(r.get('positions')))}"
+                f"\nNog open: {_esc(str(r.get('left_open')))}")
+    icon = "🚨" if ev == "LIVE_ERROR" else "ℹ️"
+    return f"{icon} <b>Listing-fade {ev}</b> {link}\n{_esc(str(r.get('reason', '')))[:300]}" + \
+        (f"\nNog open: {_esc(str(r['left_open']))}" if r.get("left_open") else "")
 
 
 def get_status() -> Dict:
