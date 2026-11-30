@@ -68,6 +68,17 @@ paper bot uses a 20% stop (checked every 2 min).
 - No stop-loss tested; the losers are squeezes of 8-19%.
 - "Fade the Upbit pump" is a known idea among crypto traders; it can decay.
 
+## Live mirror (since 2026-11-30, real money, execution test)
+`backend/listing_fade_live.py` mirrors each paper ENTER/EXIT on Hyperliquid: $11 short + $11
+BTC long, 2x isolated, max 1 open, +20% stop as a resting trigger order, no entry below $15
+equity. Journal records LIVE_ENTER (fill, slippage vs mid), LIVE_EXIT (closed PnL, fees,
+funding), LIVE_SKIP, LIVE_ERROR in the same jsonl; summary under `live` in the status
+endpoint. Validated 2026-11-30 with a BTC open/stop/cancel/close round trip (cost $0.01).
+Off: remove `LISTING_FADE_LIVE=1` from `.env` and `docker compose up -d`.
+
+First paper result (19-20 Nov, one Upbit notice with three coins): STRK +3.5%, EIGEN +3.6%,
+REQ −3.3%. TODO: count coins from one notice as one episode.
+
 ## What runs now
 `backend/listing_fade.py` (scheduler every 2 min, `/api/listing-fade/status`): paper only,
 same rules as the backtest, $100 notional, journal `data/listing_fade.jsonl`. Promotion

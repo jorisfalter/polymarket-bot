@@ -182,6 +182,14 @@ async def run_cycle():
                      "net_pct": round(net, 2), "pnl_usd": round(NOTIONAL * net / 100, 2)})
             logger.info(f"listing_fade EXIT {r['coin']}: net {net:+.2f}%")
 
+    # 4. live mirror (real money, tiny size; off unless LISTING_FADE_LIVE=1)
+    try:
+        import asyncio
+        from . import listing_fade_live
+        await asyncio.to_thread(listing_fade_live.step, _read(), _append, int(time.time() * 1000))
+    except Exception as e:
+        logger.error(f"listing_fade live step failed: {e}")
+
 
 def get_status() -> Dict:
     j = _read()
@@ -195,6 +203,8 @@ def get_status() -> Dict:
         row.update({k: ex[eid].get(k) for k in ("net_pct", "pnl_usd")} if eid in ex else {})
         row["state"] = "closed" if eid in ex else "open" if eid in ent else "pending"
         rows.append(row)
+    live = [r for r in j if str(r.get("event", "")).startswith("LIVE_")]
+    live_exits = [r for r in live if r["event"] == "LIVE_EXIT"]
     nets = [r["net_pct"] for r in ex.values()]
     return {
         "notional_usd": NOTIONAL, "hold_h": HOLD_H, "n_detected": len(det), "n_closed": len(nets),
@@ -203,6 +213,10 @@ def get_status() -> Dict:
         "pnl_usd": round(sum(r["pnl_usd"] for r in ex.values()), 2),
         "backtest": "Upbit Aug 2024-Nov 2026 (4h, 20% stop): n=76, +4.4%/episode, 55/76 won, t=3.0; "
                     "Apr-Nov 2026 (1h): n=21, +7.1%, 18/21",
+        "live": {"enabled": __import__("os").environ.get("LISTING_FADE_LIVE") == "1",
+                 "n_closed": len(live_exits),
+                 "pnl_usd": round(sum(r.get("pnl_usd", 0) for r in live_exits), 2),
+                 "records": live[-20:]},
         "episodes": sorted(rows, key=lambda r: r.get("ts") or "", reverse=True)[:50],
     }
 
