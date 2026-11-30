@@ -32,6 +32,7 @@ JOURNAL = DATA / "listing_fade.jsonl"
 FEED = "https://cryptolisting.ws/data/recent-announcements.json"
 HL = "https://api.hyperliquid.xyz/info"
 UPBIT = "https://api-manager.upbit.com/api/v1/announcements"
+_live_fail = {"streak": 0}
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/130 Safari/537.36"}
 
 NOTIONAL = 100.0
@@ -203,9 +204,17 @@ async def run_cycle(live: bool = False):
 
         try:
             await asyncio.to_thread(listing_fade_live.step, _read(), _append_and_keep, int(time.time() * 1000))
+            _live_fail["streak"] = 0
         except Exception as e:
-            logger.error(f"listing_fade live step failed: {e}")
-            listing_fade_live._warn("step", f"live-stap faalt: {str(e)[:150]}")
+            # A Hyperliquid 429/timeout is transient (2026-11-30: an ad-hoc wallet scan from the same IP
+            # hit the rate limit) -> retry next cycle; alert only if it persists ~10 min.
+            _live_fail["streak"] += 1
+            s = str(e)
+            transient = "429" in s[:12] or "timed out" in s.lower() or "timeout" in type(e).__name__.lower()
+            logger.error(f"listing_fade live step failed ({_live_fail['streak']}x): {s[:300]}")
+            if not transient or _live_fail["streak"] >= 5:
+                why = "Hyperliquid weigert al ~10 min (rate limit/timeout)" if transient else s[:150]
+                listing_fade_live._warn("step", f"live-stap faalt: {why}")
         msgs = [_live_msg(r) for r in written if r.get("event") != "LIVE_ATTEMPT"]
         msgs += [f"⚠️ <b>Listing-fade LIVE</b>: {m}" for m in listing_fade_live.ALERTS]
         listing_fade_live.ALERTS.clear()
