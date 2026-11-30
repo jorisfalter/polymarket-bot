@@ -32,6 +32,7 @@ from loguru import logger
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 JOURNAL = DATA / "hl_insider.jsonl"
+MARKETS_STATE = DATA / "hl_insider_markets.json"
 HL = "https://api.hyperliquid.xyz/info"
 WS = "wss://api.hyperliquid.xyz/ws"
 
@@ -42,7 +43,9 @@ FRESH_DAYS = 7
 MAX_COINS = 3
 MAJOR_VOL_USD = 100e6          # main-dex coins above this daily volume are skipped (BTC, ETH...)
 DEDUPE_S = 7 * 86400
-REFRESH_MARKETS_S = 6 * 3600
+REFRESH_MARKETS_S = 6 * 3600   # full reconnect
+NEW_MARKETS_POLL_S = 15 * 60   # look for new listings and subscribe them on the live connection
+NEW_MARKET_DAYS = 7
 STALE_FEED_S = 15 * 60
 FRESH_MONEY_H = 48            # Telegram only when money came in shortly before the bet
 MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
@@ -52,6 +55,8 @@ _state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 
 _markets: Dict[str, Dict] = {}            # coin -> {"oi_usd", "px", "dex"}
 _flows: Dict[tuple, deque] = defaultdict(deque)   # (user, coin) -> deque[(t, signed_usd)]
 _checked: Dict[tuple, float] = {}         # (user, coin) -> last wallet check time
+_all_seen: set = set()                    # every market name the API ever listed (incl. dead/majors)
+_new_markets: Dict[str, float] = {}       # market -> first seen (only markets born after startup)
 
 
 def _now_iso() -> str:
@@ -83,23 +88,44 @@ async def _info(c: httpx.AsyncClient, body: Dict):
 
 
 async def _load_markets(c: httpx.AsyncClient) -> Dict[str, Dict]:
+    """All markets worth watching. A market that did not exist at an earlier load is NEW and is
+    watched for NEW_MARKET_DAYS whatever its volume: a fresh listing is where an insider would
+    show up first (Joris 2026-11-30). The first load only learns what exists."""
     out = {}
+    if not _all_seen and MARKETS_STATE.exists():  # survive restarts: listings during downtime count as new
+        try:
+            s = json.loads(MARKETS_STATE.read_text())
+            _all_seen.update(s.get("all_seen", []))
+            _new_markets.update(s.get("new", {}))
+        except Exception:
+            pass
+    first_load = not _all_seen
     dexs = [None] + [d["name"] for d in await _info(c, {"type": "perpDexs"}) if d]
     for d in dexs:
         try:
             meta, ctx = await _info(c, {"type": "metaAndAssetCtxs", **({"dex": d} if d else {})})
         except Exception:
-            continue
+            continue  # a failed dex is skipped this time; its markets are not marked new later
         for a, x in zip(meta["universe"], ctx):
+            name = a["name"]
+            if not first_load and name not in _all_seen:
+                _new_markets[name] = time.time()
+                logger.warning(f"hl_insider: NEW market {name}, watched regardless of volume")
+            _all_seen.add(name)
             if a.get("isDelisted"):
                 continue
             px = float(x.get("markPx") or 0)
             vol = float(x.get("dayNtlVlm") or 0)
-            if not px or (d is None and vol > MAJOR_VOL_USD):
+            is_new = time.time() - _new_markets.get(name, 0) < NEW_MARKET_DAYS * 86400
+            if not px or (d is None and vol > MAJOR_VOL_USD and not is_new):
                 continue
-            if vol < 10_000:  # dead market
+            if vol < 10_000 and not is_new:  # dead market
                 continue
-            out[a["name"]] = {"oi_usd": float(x["openInterest"]) * px, "px": px, "dex": d or ""}
+            out[name] = {"oi_usd": float(x["openInterest"]) * px, "px": px, "dex": d or "", "new": is_new}
+    try:
+        MARKETS_STATE.write_text(json.dumps({"all_seen": sorted(_all_seen), "new": _new_markets}))
+    except Exception:
+        pass
     return out
 
 
@@ -137,7 +163,7 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
         logger.debug(f"hl_insider: funder lookup failed: {e}")
         funder = None
     return {"event": "FLAG", "ts": _now_iso(), "t_ms": int(time.time() * 1000), "user": user, "coin": coin,
-            "funder": funder,
+            "funder": funder, "new_market": bool(m.get("new")),
             "hours_since_last_deposit": hrs_dep, "rolled_pnl_48h": round(rolled),
             "pattern": "deposit_then_bet" if fresh_money else "rolling_winnings",
             "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
@@ -208,7 +234,8 @@ async def _alert(rec: Dict):
     try:
         from .integrations import send_telegram, _esc
         coin = rec["coin"]
-        msg = (f"🕵️ <b>Hyperliquid: verse wallet, grote positie</b>\n"
+        new = "🆕 <b>Nieuwe markt</b> (minder dan 7 dagen genoteerd)\n" if rec.get("new_market") else ""
+        msg = (f"🕵️ <b>Hyperliquid: verse wallet, grote positie</b>\n{new}"
                f"<b>{_esc(coin)}</b> {rec['side'].upper()} ${rec['position_usd']:,} "
                f"({rec['pct_of_oi']}% van open interest) @ {rec['px']}\n"
                f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
@@ -291,7 +318,23 @@ async def run_forever():
                     _state["subs"] = len(_markets)
                     logger.info(f"hl_insider: watching {len(_markets)} markets")
                     last_ping = time.time()
+                    polled = time.time()
                     while time.time() - loaded < REFRESH_MARKETS_S:
+                        if time.time() - polled > NEW_MARKETS_POLL_S:
+                            polled = time.time()
+                            try:
+                                fresh = await _load_markets(c)
+                            except Exception as e:
+                                logger.debug(f"hl_insider: market poll failed: {e}")
+                                fresh = {}
+                            added = [k for k in fresh if k not in _markets]
+                            for coin in added:
+                                await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
+                            for k, v in fresh.items():  # also refreshes OI/price for the thresholds
+                                _markets[k] = v
+                            _state["subs"] = len(_markets)
+                            if added:
+                                logger.warning(f"hl_insider: now also watching {added}")
                         if time.time() - last_ping > 30:
                             await ws.send(json.dumps({"method": "ping"}))
                             last_ping = time.time()
