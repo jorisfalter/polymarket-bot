@@ -1,0 +1,288 @@
+"""Hyperliquid insider-trade detector (alerts only, never trades).
+
+Joris 2026-11-30: "melden via telegram, alle markten die je voorstelt". Same idea as the
+Polymarket detector: a FRESH wallet that takes a LARGE, ONE-SIDED position in ONE market.
+Hyperliquid's trade feed carries both wallet addresses, and a wallet's first deposit is
+public, so all of this is observable.
+
+Markets: every HIP-3 dex market (stocks, indices, commodities, pre-IPO: xyz, io, ...) plus
+main-dex coins outside the majors (where pre-listing insiders would show up).
+
+Signal (per wallet x market, rolling NET_WINDOW): |net taker+maker notional| >= max(MIN_USD,
+OI_FRAC x open interest), then the wallet check: first deposit < FRESH_DAYS ago AND traded
+<= MAX_COINS distinct coins in its recent fills, AND it still holds the position.
+Outcome: price move in the flagged direction after 24h and 72h (journal + status).
+
+Research context (docs/research/hyperliquid-insiders.md): following HL insiders was not
+profitable; this lane is for detection/content first, its outcomes decide if it is more.
+Journal: data/hl_insider.jsonl (append-only).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import httpx
+from loguru import logger
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+JOURNAL = DATA / "hl_insider.jsonl"
+HL = "https://api.hyperliquid.xyz/info"
+WS = "wss://api.hyperliquid.xyz/ws"
+
+MIN_USD = 50_000
+OI_FRAC = 0.01
+NET_WINDOW_S = 6 * 3600
+FRESH_DAYS = 7
+MAX_COINS = 3
+MAJOR_VOL_USD = 100e6          # main-dex coins above this daily volume are skipped (BTC, ETH...)
+DEDUPE_S = 7 * 86400
+REFRESH_MARKETS_S = 6 * 3600
+STALE_FEED_S = 15 * 60
+MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
+
+_state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 0, "last_stale_alert": 0.0}
+_markets: Dict[str, Dict] = {}            # coin -> {"oi_usd", "px", "dex"}
+_flows: Dict[tuple, deque] = defaultdict(deque)   # (user, coin) -> deque[(t, signed_usd)]
+_checked: Dict[tuple, float] = {}         # (user, coin) -> last wallet check time
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _append(rec: Dict):
+    DATA.mkdir(parents=True, exist_ok=True)
+    with JOURNAL.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def _read() -> List[Dict]:
+    if not JOURNAL.exists():
+        return []
+    out = []
+    for line in JOURNAL.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            pass
+    return out
+
+
+async def _info(c: httpx.AsyncClient, body: Dict):
+    r = await c.post(HL, json=body)
+    r.raise_for_status()
+    return r.json()
+
+
+async def _load_markets(c: httpx.AsyncClient) -> Dict[str, Dict]:
+    out = {}
+    dexs = [None] + [d["name"] for d in await _info(c, {"type": "perpDexs"}) if d]
+    for d in dexs:
+        try:
+            meta, ctx = await _info(c, {"type": "metaAndAssetCtxs", **({"dex": d} if d else {})})
+        except Exception:
+            continue
+        for a, x in zip(meta["universe"], ctx):
+            if a.get("isDelisted"):
+                continue
+            px = float(x.get("markPx") or 0)
+            vol = float(x.get("dayNtlVlm") or 0)
+            if not px or (d is None and vol > MAJOR_VOL_USD):
+                continue
+            if vol < 10_000:  # dead market
+                continue
+            out[a["name"]] = {"oi_usd": float(x["openInterest"]) * px, "px": px, "dex": d or ""}
+    return out
+
+
+async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: float) -> Optional[Dict]:
+    """Fresh + concentrated + still holding? Returns the flag record or None."""
+    ledger = await _info(c, {"type": "userNonFundingLedgerUpdates", "user": user, "startTime": 0})
+    first = min((e["time"] for e in ledger), default=None)
+    age_d = (time.time() * 1000 - first) / 86400_000 if first else None
+    if age_d is None or age_d > FRESH_DAYS:
+        return None
+    fills = await _info(c, {"type": "userFills", "user": user})
+    coins = {f["coin"] for f in fills}
+    if len(coins) > MAX_COINS:
+        return None
+    dex = _markets.get(coin, {}).get("dex", "")
+    st = await _info(c, {"type": "clearinghouseState", "user": user, **({"dex": dex} if dex else {})})
+    pos = next((float(p["position"]["szi"]) for p in st["assetPositions"] if p["position"]["coin"] == coin), 0.0)
+    if pos == 0 or (pos > 0) != (net_usd > 0):
+        return None
+    m = _markets[coin]
+    pos_usd = abs(pos) * m["px"]
+    deposits = sum(float(e["delta"].get("usdc") or e["delta"].get("usdcValue") or e["delta"].get("amount") or 0)
+                   for e in ledger if e["delta"].get("type") in ("deposit", "send", "spotTransfer", "accountClassTransfer")
+                   and e["delta"].get("destination", user).lower() == user.lower())
+    return {"event": "FLAG", "ts": _now_iso(), "t_ms": int(time.time() * 1000), "user": user, "coin": coin,
+            "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
+            "net_6h_usd": round(net_usd), "pct_of_oi": round(pos_usd / m["oi_usd"] * 100, 1) if m["oi_usd"] else None,
+            "wallet_age_days": round(age_d, 1), "coins_traded": sorted(coins), "deposits_usd": round(deposits),
+            "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"])}
+
+
+async def _alert(rec: Dict):
+    today = rec["ts"][:10]
+    if sum(1 for r in _read() if r.get("event") == "FLAG" and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
+        return
+    try:
+        from .integrations import send_telegram, _esc
+        coin = rec["coin"]
+        msg = (f"🕵️ <b>Hyperliquid: verse wallet, grote positie</b>\n"
+               f"<b>{_esc(coin)}</b> {rec['side'].upper()} ${rec['position_usd']:,} "
+               f"({rec['pct_of_oi']}% van open interest) @ {rec['px']}\n"
+               f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
+               f"Gestort ~${rec['deposits_usd']:,}\n"
+               f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">markt</a> · "
+               f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
+               f"<i>Alleen detectie; uitkomst na 24u/72u volgt in het dashboard.</i>")
+        await send_telegram(msg, disable_web_page_preview=True)
+    except Exception as e:
+        logger.warning(f"hl_insider: telegram failed: {e}")
+
+
+def _recent_flag(user: str, coin: str, journal: List[Dict]) -> bool:
+    cutoff = (time.time() - DEDUPE_S) * 1000
+    return any(r.get("event") == "FLAG" and r["user"] == user and r["coin"] == coin and r["t_ms"] > cutoff
+               for r in journal)
+
+
+async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
+    now = time.time()
+    hits = []
+    for t in trades:
+        coin = t["coin"]
+        if coin not in _markets:
+            continue
+        usd = float(t["px"]) * float(t["sz"])
+        buyer, seller = t["users"]
+        for user, sign in ((buyer, 1), (seller, -1)):
+            dq = _flows[(user, coin)]
+            dq.append((now, sign * usd))
+            while dq and dq[0][0] < now - NET_WINDOW_S:
+                dq.popleft()
+            net = sum(x[1] for x in dq)
+            thr = max(MIN_USD, OI_FRAC * _markets[coin]["oi_usd"])
+            if abs(net) >= thr and now - _checked.get((user, coin), 0) > 3600:
+                _checked[(user, coin)] = now
+                hits.append((user, coin, net))
+    if not hits:
+        return
+    journal = _read()
+    for user, coin, net in hits:
+        _state["candidates"] += 1
+        if _recent_flag(user, coin, journal):
+            continue
+        try:
+            rec = await _wallet_check(c, user, coin, net)
+        except Exception as e:
+            logger.debug(f"hl_insider: wallet check {user[:10]} failed: {e}")
+            continue
+        if rec:
+            _state["flags"] += 1
+            _append(rec)
+            logger.warning(f"hl_insider FLAG {coin} {rec['side']} ${rec['position_usd']:,} wallet {rec['wallet_age_days']}d")
+            await _alert(rec)
+
+
+def _prune():
+    now = time.time()
+    for k in [k for k, dq in _flows.items() if not dq or dq[-1][0] < now - NET_WINDOW_S]:
+        del _flows[k]
+    for k in [k for k, t in _checked.items() if t < now - 86400]:
+        del _checked[k]
+
+
+async def run_forever():
+    """Background task started from the app lifespan. Reconnects forever."""
+    import websockets
+    _state["started"] = time.time()
+    async with httpx.AsyncClient(timeout=15) as c:
+        while True:
+            try:
+                _markets.clear()
+                _markets.update(await _load_markets(c))
+                loaded = time.time()
+                async with websockets.connect(WS, ping_interval=None, max_size=2 ** 23) as ws:
+                    for coin in _markets:
+                        await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
+                    _state["subs"] = len(_markets)
+                    logger.info(f"hl_insider: watching {len(_markets)} markets")
+                    last_ping = time.time()
+                    while time.time() - loaded < REFRESH_MARKETS_S:
+                        if time.time() - last_ping > 30:
+                            await ws.send(json.dumps({"method": "ping"}))
+                            last_ping = time.time()
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=35)
+                        except asyncio.TimeoutError:
+                            continue
+                        _state["last_msg"] = time.time()
+                        msg = json.loads(raw)
+                        if msg.get("channel") == "trades":
+                            await _on_trades(c, msg["data"])
+                        if len(_flows) > 200_000:
+                            _prune()
+                    _prune()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(f"hl_insider: stream error {e}; reconnect in 30s")
+                await asyncio.sleep(30)
+
+
+async def check_outcomes_and_health():
+    """Scheduler job (every 30 min): 24h/72h outcomes; alert once a day if the feed is dead."""
+    now = time.time()
+    if _state["started"] and now - _state["started"] > STALE_FEED_S and now - _state["last_msg"] > STALE_FEED_S \
+            and now - _state["last_stale_alert"] > 86400:
+        _state["last_stale_alert"] = now
+        logger.error("hl_insider: trade feed silent for >15 min")
+        try:
+            from .integrations import send_telegram
+            await send_telegram("⚠️ Hyperliquid insider-detector: trade-feed al >15 min stil (check logs).")
+        except Exception:
+            pass
+    j = _read()
+    done = {(r["flag_ts"], r["horizon_h"]) for r in j if r.get("event") == "OUTCOME"}
+    due = [(r, h) for r in j if r.get("event") == "FLAG" for h in (24, 72)
+           if (r["ts"], h) not in done and now * 1000 >= r["t_ms"] + h * 3600_000]
+    if not due:
+        return
+    async with httpx.AsyncClient(timeout=15) as c:
+        mids = {}
+        for dex in {(_markets.get(r["coin"], {}) or {}).get("dex", r["coin"].split(":")[0] if ":" in r["coin"] else "")
+                    for r, _ in due}:
+            try:
+                mids.update(await _info(c, {"type": "allMids", **({"dex": dex} if dex else {})}))
+            except Exception:
+                pass
+        for r, h in due:
+            px = float(mids.get(r["coin"]) or 0)
+            if not px:
+                continue
+            move = (px / r["px"] - 1) * 100 * (1 if r["side"] == "long" else -1)
+            _append({"event": "OUTCOME", "ts": _now_iso(), "flag_ts": r["ts"], "coin": r["coin"], "user": r["user"],
+                     "horizon_h": h, "px": px, "move_in_flag_direction_pct": round(move, 2)})
+
+
+def get_status() -> Dict:
+    j = _read()
+    flags = [r for r in j if r.get("event") == "FLAG"]
+    outs = [r for r in j if r.get("event") == "OUTCOME"]
+    def summ(h):
+        x = [r["move_in_flag_direction_pct"] for r in outs if r["horizon_h"] == h]
+        return {"n": len(x), "mean_pct": round(sum(x) / len(x), 2) if x else None,
+                "right_direction": sum(1 for v in x if v > 0)}
+    return {"feed": {"markets": _state["subs"], "seconds_since_last_msg": round(time.time() - _state["last_msg"]) if _state["last_msg"] else None,
+                     "candidates_since_start": _state["candidates"], "flags_since_start": _state["flags"]},
+            "n_flags": len(flags), "outcome_24h": summ(24), "outcome_72h": summ(72),
+            "flags": flags[-30:][::-1], "outcomes": outs[-30:][::-1]}
