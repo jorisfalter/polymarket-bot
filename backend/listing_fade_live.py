@@ -27,11 +27,17 @@ LEVERAGE = 2
 STOP_PCT = 20.0
 MIN_EQUITY_USD = 15.0
 ENTRY_WINDOW_MS = 10 * 60_000  # only mirror paper entries made in the last 10 min
-SLIPPAGE = 0.02
+MAX_LEG_USD = 16.0      # coarse size steps (e.g. ZEC) could overshoot LEG_USD: skip instead
+SLIPPAGE = 0.02         # entry IoC limit
+HTTP_TIMEOUT = 15        # SDK default is no timeout: one hung socket would block every cycle
+EXIT_SLIPPAGE = 0.05    # exits must fill; retried every cycle until flat
+# Liquidation: at 2x isolated on a 3x-max coin the short liquidates around +28%; the stop
+# triggers at +20%, so a gap past it loses at most the leg margin (~$5.50).
 
 
 def enabled() -> bool:
-    return (os.environ.get("LISTING_FADE_LIVE") == "1"
+    import platform  # only the VPS container (Linux) trades; a Mac dev run never does
+    return (os.environ.get("LISTING_FADE_LIVE") == "1" and platform.system() == "Linux"
             and bool(os.environ.get("HL_API_KEY")) and bool(os.environ.get("HL_ACCOUNT")))
 
 
@@ -41,9 +47,9 @@ def _clients():
     from hyperliquid.info import Info
     from hyperliquid.utils import constants
     url = constants.MAINNET_API_URL
-    info = Info(url, skip_ws=True)
+    info = Info(url, skip_ws=True, timeout=HTTP_TIMEOUT)
     wallet = eth_account.Account.from_key(os.environ["HL_API_KEY"])
-    ex = Exchange(wallet, url, account_address=os.environ["HL_ACCOUNT"])
+    ex = Exchange(wallet, url, account_address=os.environ["HL_ACCOUNT"], timeout=HTTP_TIMEOUT)
     return info, ex
 
 
@@ -97,31 +103,60 @@ def _position(info, account: str, coin: str) -> float:
     return 0.0
 
 
+def _open_positions(info, account: str) -> Dict[str, float]:
+    return {p["position"]["coin"]: float(p["position"]["szi"])
+            for p in info.user_state(account)["assetPositions"] if float(p["position"]["szi"]) != 0}
+
+
+def _flatten(info, ex, account: str, coins) -> List[str]:
+    """Market-close the given coins; returns the coins still open afterwards."""
+    for c in coins:
+        try:
+            if _position(info, account, c) != 0:
+                ex.market_close(c, None, None, EXIT_SLIPPAGE)
+        except Exception as e:
+            logger.error(f"listing_fade live flatten {c}: {e}")
+    time.sleep(2)
+    return [c for c in coins if _position(info, account, c) != 0]
+
+
 def _enter(info, ex, account: str, r: Dict) -> Dict:
     coin = r["coin"]
+    open_pos = _open_positions(info, account)
+    if open_pos:  # bot is the only trader: anything open here is an orphan, never stack on it
+        return {"event": "LIVE_ERROR", "reason": f"account not flat before entry: {open_pos}"}
     eq = _equity(info, account)
     if eq < MIN_EQUITY_USD:
         return {"event": "LIVE_SKIP", "reason": f"equity {eq:.2f} < {MIN_EQUITY_USD}"}
     mids = info.all_mids()
     px, btc = float(mids[coin]), float(mids["BTC"])
+    sz = _size(info, coin, px)
+    if sz * px > MAX_LEG_USD:
+        return {"event": "LIVE_SKIP", "reason": f"size step too coarse: {sz} x {px} > ${MAX_LEG_USD}"}
+    entry_ms = int(time.time() * 1000)  # after the flat check: earlier exits' fills are older
     for c in (coin, "BTC"):
         lev = ex.update_leverage(LEVERAGE, c, False)
         if not isinstance(lev, dict) or lev.get("status") != "ok":
             return {"event": "LIVE_SKIP", "reason": f"leverage {c}: {str(lev)[:200]}"}
-    sz = _size(info, coin, px)
     f = _filled(ex.market_open(coin, False, sz, None, SLIPPAGE))
     if not f:
-        return {"event": "LIVE_SKIP", "reason": "short not filled", "mid": px}
+        left = _flatten(info, ex, account, [coin])  # IoC should leave nothing, but make sure
+        return {"event": "LIVE_SKIP" if not left else "LIVE_ERROR", "reason": "short not filled", "mid": px,
+                "left_open": left}
     short_sz, short_px = float(f["totalSz"]), float(f["avgPx"])
     fb = _filled(ex.market_open("BTC", True, _size(info, "BTC", btc), None, SLIPPAGE))
     if not fb:
-        ex.market_close(coin, None, None, SLIPPAGE)
-        return {"event": "LIVE_ERROR", "reason": "BTC hedge not filled; short closed again"}
+        left = _flatten(info, ex, account, [coin, "BTC"])
+        return {"event": "LIVE_ERROR", "reason": "BTC hedge not filled; flattened", "left_open": left}
     trig = _px(info, coin, short_px * (1 + STOP_PCT / 100))
     stop = ex.order(coin, True, short_sz, _px(info, coin, trig * 1.1),
                     {"trigger": {"triggerPx": trig, "isMarket": True, "tpsl": "sl"}}, reduce_only=True)
-    return {"event": "LIVE_ENTER", "short_sz": short_sz, "short_px": short_px, "mid_at_order": px,
-            "slippage_pct": round((px / short_px - 1) * 100, 3),
+    if not _resting_oid(stop):  # no stop on the exchange = no trade
+        left = _flatten(info, ex, account, [coin, "BTC"])
+        return {"event": "LIVE_ERROR", "reason": f"stop not placed ({str(stop)[:200]}); flattened",
+                "left_open": left, "short_px": short_px, "mid_at_order": px}
+    return {"event": "LIVE_ENTER", "entry_ms": entry_ms, "short_sz": short_sz, "short_px": short_px, "mid_at_order": px,
+            "slippage_pct": round((px / short_px - 1) * 100, 3),  # >0 = sold below mid (cost)
             "btc_sz": float(fb["totalSz"]), "btc_px": float(fb["avgPx"]),
             "stop_trigger": trig, "stop_oid": _resting_oid(stop), "stop_resp": str(stop)[:300],
             "equity_before": round(eq, 2)}
@@ -144,22 +179,19 @@ def _realized(info, account: str, coin: str, since_ms: int) -> Dict:
     return {k: round(v, 4) for k, v in out.items()}
 
 
-def _exit(info, ex, account: str, live: Dict, reason: str) -> Dict:
+def _exit(info, ex, account: str, live: Dict, reason: str) -> Optional[Dict]:
+    """Close both legs. Returns None (= retry next cycle) while anything is still open."""
     coin = live["coin"]
-    res = {}
-    if _position(info, account, coin) != 0:
-        res["coin_close"] = str(ex.market_close(coin, None, None, SLIPPAGE))[:200]
+    left = _flatten(info, ex, account, [coin, "BTC"])
+    if left:
+        logger.error(f"listing_fade LIVE exit {coin}: still open {left}, retrying next cycle")
+        return None
     if live.get("stop_oid"):
         try:
-            ex.cancel(coin, live["stop_oid"])
+            ex.cancel(coin, live["stop_oid"])  # reduce-only, harmless if it lingers
         except Exception:
             pass
-    if _position(info, account, "BTC") != 0:
-        res["btc_close"] = str(ex.market_close("BTC", None, None, SLIPPAGE))[:200]
-    time.sleep(2)
-    left = {c: _position(info, account, c) for c in (coin, "BTC")}
-    rec = {"event": "LIVE_EXIT", "reason": reason, **_realized(info, account, coin, live["entry_ms"] - 60_000),
-           "left_open": {k: v for k, v in left.items() if v}}
+    rec = {"event": "LIVE_EXIT", "reason": reason, **_realized(info, account, coin, live["entry_ms"])}
     rec["equity_after"] = round(_equity(info, account), 2)
     return rec
 
@@ -172,46 +204,73 @@ def step(journal: List[Dict], append, now_ms: int):
     live_ent = {r["event_id"]: r for r in journal if r.get("event") == "LIVE_ENTER"}
     done = {r["event_id"] for r in journal if r.get("event") in ("LIVE_EXIT", "LIVE_SKIP", "LIVE_ERROR")}
     paper_exit = {r["event_id"]: r for r in journal if r.get("event") == "EXIT"}
+    attempted = {r["event_id"]: r for r in journal if r.get("event") == "LIVE_ATTEMPT"}
     open_live = [e for e in live_ent if e not in done]
-    todo_enter = [r for r in journal if r.get("event") == "ENTER" and r["event_id"] not in live_ent
+    crashed = [e for e in attempted if e not in live_ent and e not in done]
+    todo_enter = [r for r in journal if r.get("event") == "ENTER" and r["event_id"] not in attempted
                   and r["event_id"] not in done and now_ms - r["entry_ms"] <= ENTRY_WINDOW_MS]
-    if not open_live and not todo_enter:
-        return
-    info, ex = _clients()
+    info, ex = _clients()  # every cycle: the orphan sweep below must always run
 
-    for eid in open_live:
+    # an attempt without outcome = the process died mid-entry: never re-enter it.
+    # Its positions (if any) are flattened by the orphan sweep below.
+    for eid in crashed:
+        append({"event": "LIVE_ERROR", "event_id": eid, "coin": attempted[eid]["coin"], "ts": _ts(),
+                "reason": "entry interrupted (crash/restart)"})
+        logger.error(f"listing_fade LIVE entry {attempted[eid]['coin']} was interrupted")
+
+    for eid in list(open_live):
         live = live_ent[eid]
         try:
             if eid in paper_exit:
                 reason = "paper_" + paper_exit[eid].get("reason", "exit")
             elif _position(info, account, live["coin"]) == 0:
+                # confirm the stop really fired: its order must be gone too (guards a stale read)
+                oids = {o["oid"] for o in info.frontend_open_orders(account)}
+                if live.get("stop_oid") in oids:
+                    logger.error(f"listing_fade LIVE {live['coin']}: position reads 0 but stop still resting; recheck next cycle")
+                    continue
                 reason = "exchange_stop"
             else:
                 continue
             rec = _exit(info, ex, account, live, reason)
+            if rec is None:
+                continue
             append({**rec, "event_id": eid, "coin": live["coin"], "ts": _ts()})
+            open_live.remove(eid)
             logger.warning(f"listing_fade LIVE EXIT {live['coin']} ({reason}): {rec.get('pnl_usd')} USD")
         except Exception as e:
             logger.error(f"listing_fade live exit {live['coin']} failed: {e}")
+
+    # orphan sweep: the bot is the only trader on this account, so with no live episode open
+    # every position is an orphan (failed flatten, crash, false stop read): close it, every cycle
+    if not open_live:
+        try:
+            orphans = _open_positions(info, account)
+            if orphans:
+                left = _flatten(info, ex, account, list(orphans))
+                append({"event": "LIVE_ORPHAN", "ts": _ts(), "positions": orphans, "left_open": left})
+                logger.error(f"listing_fade LIVE orphan positions {orphans}: flattened, left {left}")
+                if left:
+                    return  # do not open anything new while something is stuck
+        except Exception as e:
+            logger.error(f"listing_fade live orphan sweep failed: {e}")
+            return
 
     for r in todo_enter:
         if open_live:
             append({"event": "LIVE_SKIP", "event_id": r["event_id"], "coin": r["coin"], "ts": _ts(),
                     "reason": "max 1 live episode open"})
             continue
+        # mark the attempt BEFORE any order: a crash mid-entry must never lead to a second entry
+        append({"event": "LIVE_ATTEMPT", "event_id": r["event_id"], "coin": r["coin"], "ts": _ts()})
         try:
             rec = _enter(info, ex, account, r)
         except Exception as e:
-            rec = {"event": "LIVE_ERROR", "reason": str(e)[:300]}
             # never leave an unmanaged position behind after a half-done entry
-            for c in (r["coin"], "BTC"):
-                try:
-                    if _position(info, account, c) != 0:
-                        ex.market_close(c, None, None, SLIPPAGE)
-                        rec.setdefault("flattened", []).append(c)
-                except Exception as e2:
-                    rec["flatten_error"] = str(e2)[:200]
-        rec.update({"event_id": r["event_id"], "coin": r["coin"], "ts": _ts(), "entry_ms": now_ms})
+            rec = {"event": "LIVE_ERROR", "reason": str(e)[:300],
+                   "left_open": _flatten(info, ex, account, [r["coin"], "BTC"])}
+        rec.setdefault("entry_ms", now_ms)
+        rec.update({"event_id": r["event_id"], "coin": r["coin"], "ts": _ts()})
         append(rec)
         logger.warning(f"listing_fade {rec['event']} {r['coin']}: {rec.get('reason') or rec.get('short_px')}")
         if rec["event"] == "LIVE_ENTER":

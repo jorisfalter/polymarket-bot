@@ -525,7 +525,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(sharp_follow.resolve, 'interval', minutes=30,
                       id='sharp_follow_resolve_job', max_instances=1, coalesce=True)
     from . import listing_fade
-    scheduler.add_job(listing_fade.run_cycle, 'interval', minutes=2,
+    scheduler.add_job(listing_fade.run_cycle, 'interval', minutes=2, kwargs={'live': True},
                       id='listing_fade_job', max_instances=1, coalesce=True)
     scheduler.add_job(
         run_daily_summary,

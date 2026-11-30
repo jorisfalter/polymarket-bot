@@ -76,6 +76,16 @@ funding), LIVE_SKIP, LIVE_ERROR in the same jsonl; summary under `live` in the s
 endpoint. Validated 2026-11-30 with a BTC open/stop/cancel/close round trip (cost $0.01).
 Off: remove `LISTING_FADE_LIVE=1` from `.env` and `docker compose up -d`.
 
+Premortem 2026-11-30 (own review + independent reviewer + live tests on DOGE, total cost
+$0.10). Safeguards: LIVE_ATTEMPT written before any order (a crash never re-enters);
+account must be flat before an entry; no exchange stop = flatten and abort; exits retry
+every cycle until flat; "exchange stop fired" needs position 0 AND the stop order gone;
+orphan sweep closes any position while no live episode is open; 15s HTTP timeout; only
+the scheduler on Linux trades (a manual `python -m backend.listing_fade` never does);
+BTC/ETH/stables never shorted; size-step cap $16. Tested live: entry+stop, duplicate
+run, second listing while open, exchange-stop exit, paper exit, orphan sweep, same-cycle
+exit+re-entry, interrupted entry. Open: no alert channel for LIVE_ERROR/LIVE_ORPHAN yet.
+
 First paper result (19-20 Nov, one Upbit notice with three coins): STRK +3.5%, EIGEN +3.6%,
 REQ −3.3%. TODO: count coins from one notice as one episode.
 

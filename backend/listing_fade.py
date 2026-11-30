@@ -71,8 +71,13 @@ async def _hl(c: httpx.AsyncClient, body: Dict):
     return r.json()
 
 
+NEVER_SHORT = {"BTC", "ETH", "USDT", "USDC", "USDS", "USDE", "PYUSD", "DAI", "FDUSD", "KRW"}
+
+
 def _coin(ticker: str, universe: set) -> Optional[str]:
     t = ALIASES.get(ticker, ticker)
+    if t in NEVER_SHORT:  # the hedge leg is BTC; a market-name match is never a listing
+        return None
     if t in universe:
         return t
     if "k" + t in universe:
@@ -80,8 +85,10 @@ def _coin(ticker: str, universe: set) -> Optional[str]:
     return None
 
 
-async def run_cycle():
-    """Detect new listings, open due paper shorts, close shorts after HOLD_H."""
+async def run_cycle(live: bool = False):
+    """Detect new listings, open due paper shorts, close shorts after HOLD_H.
+    live=True (only the scheduler passes it) also mirrors trades on the exchange: a manual
+    `python -m backend.listing_fade` run must never place real orders."""
     j = _read()
     seen = {r["event_id"] for r in j if r.get("event") == "DETECTED"}
     entered = {r["event_id"] for r in j if r.get("event") == "ENTER"}
@@ -183,6 +190,8 @@ async def run_cycle():
             logger.info(f"listing_fade EXIT {r['coin']}: net {net:+.2f}%")
 
     # 4. live mirror (real money, tiny size; off unless LISTING_FADE_LIVE=1)
+    if not live:
+        return
     try:
         import asyncio
         from . import listing_fade_live
