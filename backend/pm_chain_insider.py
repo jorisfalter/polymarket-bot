@@ -49,6 +49,7 @@ LONGSHOT_SHARES = 5000
 LONGSHOT_MIN_USD = 20          # Paris CDG wallet: $28 for 14,753 shares
 CONC_RATIO = 5                 # longshot >= 5x the wallet's median other position (Paris pattern)
 CONC_HISTORY_CAP = 3000
+FAR_LONGSHOT_DAYS = 60         # longshot on a market ending later than this = lottery ticket (2027 elections)
 FRESH_DAYS = 7
 MAX_MARKETS = 5
 HISTORY_CAP = 1000             # more actions than this = not a fresh wallet
@@ -128,7 +129,7 @@ async def _market(c: httpx.AsyncClient, tok: str) -> Optional[Dict]:
              "outcome": outs[toks.index(tok)] if tok in toks and len(outs) == len(toks) else None,
              "sports": bool(m.get("sportsMarketType") or m.get("gameId")),
              "crypto_short": bool(CRYPTO_RE.search(m.get("question") or "")) or "up-or-down" in (ev.get("seriesSlug") or ""),
-             "volume": round(float(m.get("volumeNum") or 0))}
+             "volume": round(float(m.get("volumeNum") or 0)), "neg_risk": bool(m.get("negRisk"))}
         if not m["sports"] and m["event_slug"]:
             m["sports"] = "sports" in await _event_tags(c, m["event_slug"])
     _markets[tok] = m
@@ -168,14 +169,18 @@ async def _wallet(c: httpx.AsyncClient, user: str, cap: int = HISTORY_CAP) -> Op
         return {"age_days": 0.0, "markets": [], "n_actions": 0}
     first = min(r["timestamp"] for r in rows)
     mk, sh = [], defaultdict(float)
+    ev_buys, sold = defaultdict(set), set()
     for r in sorted(rows, key=lambda x: x["timestamp"]):
         if r.get("type") == "TRADE" and r.get("title"):
             if r["title"] not in mk:
                 mk.append(r["title"])
             if r.get("side") == "BUY":
                 sh[r["title"]] += float(r.get("size") or 0)
+                ev_buys[r.get("event_slug") or ""].add(r["title"])
+            else:
+                sold.add(r["title"])
     return {"age_days": round((time.time() - first) / 86400, 2), "markets": mk, "n_actions": len(rows),
-            "buy_shares": dict(sh)}
+            "buy_shares": dict(sh), "event_buys": {k: sorted(v) for k, v in ev_buys.items()}, "sold": sorted(sold)}
 
 
 def _concentration(w: Dict, question: str, shares: float) -> Optional[float]:
@@ -223,6 +228,13 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     _state["candidates"] += 1
     m = await _market(c, tok)
     why = ("no_market" if not m else "sports" if m["sports"] else "crypto_short" if m["crypto_short"] else None)
+    if not why and longshot and usd < MIN_USD and m.get("end"):
+        try:
+            days = (datetime.fromisoformat(m["end"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).days
+            if days > FAR_LONGSHOT_DAYS:
+                why = "far_longshot"
+        except ValueError:
+            pass
     if not why and _recent_flag(owner, tok, _read()):
         why = "already_flagged"
     w = None
@@ -230,6 +242,11 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
         w = await _wallet(c, owner)
         why = ("long_history" if not w else "old_wallet" if w["age_days"] > FRESH_DAYS
                else "many_markets" if len(w["markets"]) > MAX_MARKETS else None)
+    if not why and w:
+        if m["question"] in w.get("sold", []):
+            why = "sold_in_market"  # trades in and out; an insider buys and holds
+        elif m.get("neg_risk") and len(w.get("event_buys", {}).get(m["event_slug"] or "", [])) >= 2:
+            why = "several_candidates"  # spreads over mutually exclusive outcomes
     pattern, conc = "fresh_wallet", None
     if why in ("old_wallet", "many_markets", "long_history") and longshot:
         # Paris-CDG pattern: a wallet that sprays small longshots, then one far bigger
@@ -237,6 +254,10 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
         conc = _concentration(w2, m["question"], shares) if w2 else None
         if conc and conc >= CONC_RATIO:
             w, why, pattern = w2, None, "concentrated_longshot"
+            if m["question"] in w.get("sold", []):
+                why = "sold_in_market"
+            elif m.get("neg_risk") and len(w.get("event_buys", {}).get(m["event_slug"] or "", [])) >= 2:
+                why = "several_candidates"
     if why:
         _state["skipped"][why] += 1
         return
