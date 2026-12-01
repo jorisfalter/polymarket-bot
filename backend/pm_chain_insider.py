@@ -56,6 +56,7 @@ MAX_MARKETS = 5
 HISTORY_CAP = 1000             # more actions than this = not a fresh wallet
 DEDUPE_S = 7 * 86400
 MAX_ALERTS_PER_DAY = 5
+TELEGRAM_LIVE = False          # Joris 1/12: too much noise; detector keeps journaling, weekly summary on Friday
 STALE_S = 15 * 60
 CRYPTO_RE = re.compile(r"\b(bitcoin|ethereum|solana|xrp|btc|eth|sol|doge|bnb)\b.*\b(up or down|above|below|price|reach|dip|hit)\b", re.I)
 
@@ -203,6 +204,8 @@ def _esc(s) -> str:
 
 
 async def _alert(rec: Dict):
+    if not TELEGRAM_LIVE:
+        return
     if rec["longshot"] and rec["usd"] < LONGSHOT_TG_MIN_USD:
         return  # journal + page only
     today = rec["ts"][:10]
@@ -390,7 +393,7 @@ async def check_outcomes_and_health():
                        "move_pct": round((px / r["avg_px"] - 1) * 100, 1) if r.get("avg_px") else None,
                        "pnl_usd": round(r["shares"] * px - r["usd"]) if k == "resolved" else None}
                 _append(rec)
-                if k == "resolved":
+                if k == "resolved" and TELEGRAM_LIVE:
                     try:
                         from .integrations import send_telegram
                         won = px >= 0.99
@@ -400,6 +403,44 @@ async def check_outcomes_and_health():
                             disable_web_page_preview=True)
                     except Exception as e:
                         logger.warning(f"pm_insider: telegram failed: {e}")
+
+
+async def weekly_summary():
+    """Friday: one Telegram message with the week's flags (Joris 1/12: stop live alerts, summary at week end)."""
+    j = _read()
+    since = time.time() - 7 * 86400
+    flags = [r for r in j if r.get("event") == "FLAG" and r.get("t", 0) >= since]
+    outs = {(r["flag_ts"], r["kind"]): r for r in j if r.get("event") == "OUTCOME"}
+    fresh = sorted((r for r in flags if r.get("pattern", "fresh_wallet") == "fresh_wallet"), key=lambda r: -r["usd"])
+    conc = sorted((r for r in flags if r.get("pattern") == "concentrated_longshot"),
+                  key=lambda r: -(r.get("concentration") or 0))
+    async with httpx.AsyncClient(timeout=20) as c:
+        async def line(r):
+            try:
+                px, _ = await _price(c, r)
+            except Exception:
+                px = None
+            res = outs.get((r["ts"], "resolved"))
+            st = (("✅" if res["px"] >= 0.99 else "❌") if res else
+                  (f"nu {px*100:.1f}c ({(px / r['avg_px'] - 1) * 100:+.0f}%)" if px is not None and r.get("avg_px") else "?"))
+            return (f"• {_esc(r['question'][:70])} → {_esc(r['outcome'])}: ${r['usd']:,} @ {r['avg_px']*100:.1f}c, "
+                    f"{st}")
+        fl = [await line(r) for r in fresh[:8]]
+        cl = [await line(r) for r in conc[:5]]
+    res = [outs[(r["ts"], "resolved")] for r in flags if (r["ts"], "resolved") in outs]
+    msg = (f"📋 <b>Polymarket-detector: weekoverzicht</b>\n"
+           f"{len(fresh)} verse-wallet-vlaggen, {len(conc)} geconcentreerde longshots; "
+           f"{len(res)} afgerekend, {sum(1 for o in res if o['px'] >= 0.99)} gewonnen.\n")
+    if fl:
+        msg += "\n<b>Verse wallets (grootste)</b>\n" + "\n".join(fl) + "\n"
+    if cl:
+        msg += "\n<b>Geconcentreerd (hoogste ratio)</b>\n" + "\n".join(cl) + "\n"
+    msg += "\n<i>Live-meldingen staan uit; details op /hyperliquid.</i>"
+    try:
+        from .integrations import send_telegram
+        await send_telegram(msg, disable_web_page_preview=True)
+    except Exception as e:
+        logger.warning(f"pm_insider: weekly summary failed: {e}")
 
 
 def get_status() -> Dict:

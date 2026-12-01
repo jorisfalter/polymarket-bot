@@ -605,6 +605,8 @@ async def lifespan(app: FastAPI):
     pm_insider_task = asyncio.create_task(pm_chain_insider.run_forever())
     scheduler.add_job(pm_chain_insider.check_outcomes_and_health, 'interval', minutes=30,
                       id='pm_insider_outcomes_job', max_instances=1, coalesce=True)
+    scheduler.add_job(pm_chain_insider.weekly_summary, 'cron', day_of_week='fri', hour=16, minute=0,
+                      id='pm_insider_weekly_job', max_instances=1, coalesce=True)
 
     yield
     hl_insider_task.cancel()
