@@ -196,7 +196,7 @@ async function loadPm() {
         <th class="num">24u</th><th class="num">72u</th><th>Afgerekend</th></tr></thead><tbody>
         ${flags.map(r => { const res = outs[r.ts + '|resolved']; return `<tr>
             <td class="mono">${when(r.ts)}</td>
-            <td><a href="https://polymarket.com/event/${encodeURIComponent(r.event_slug || '')}" target="_blank" rel="noopener">${esc(r.question)}</a> → <b>${esc(r.outcome)}</b>${r.longshot ? ' <span class="tag">longshot</span>' : ''}</td>
+            <td><a href="https://polymarket.com/event/${encodeURIComponent(r.event_slug || '')}" target="_blank" rel="noopener">${esc(r.question)}</a> → <b>${esc(r.outcome)}</b>${r.longshot ? ' <span class="tag">longshot</span>' : ''}${r.pattern === 'concentrated_longshot' ? ` <span class="tag">🎯 ${r.concentration}× groter dan zijn andere gokken (geen Telegram)</span>` : ''}</td>
             <td><a class="mono" href="https://polymarket.com/profile/${esc(r.user)}" target="_blank" rel="noopener">${esc(short(r.user))}</a><br><span class="muted">${r.wallet_age_days}d oud · ${(r.markets || []).length} markt(en)</span></td>
             <td class="num">${usd(r.usd)}<br><span class="muted">→ ${usd(r.shares)} bij gelijk</span></td>
             <td class="num">${r.avg_px != null ? (r.avg_px * 100).toFixed(1) + 'c' : '–'}</td>
