@@ -182,6 +182,11 @@ class Settings(BaseSettings):
     # (macro-BTC, earnings-gap) + login links. Functions stay intact; only
     # their Telegram sends are gated (send_telegram_legacy in integrations.py).
     telegram_legacy_enabled: bool = False
+    # Polymarket jobs (detector scan, watched wallets, paper copy, tracked trades,
+    # agent, market maker, sharp-wallet follower, daily/weekly Polymarket recaps)
+    # switched off per Joris 2026-12-01 ("Polymarket mag voorlopig uit"). The
+    # OpenAI valuation tracker and the daily market-leaders snapshot keep running.
+    polymarket_jobs_enabled: bool = False
 
     # Dashboard auth — magic-link login via Telegram. AUTH_SECRET is REQUIRED:
     # without it every route except /healthz returns 503 (fail-closed).

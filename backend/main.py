@@ -577,10 +577,18 @@ async def lifespan(app: FastAPI):
         hour=11, minute=0,  # 11:00 UTC, between the two research runs
         id='paper_trade_tick_job'
     )
+    if not settings.polymarket_jobs_enabled:
+        for jid in ('scan_job', 'watch_job', 'paper_copy_job', 'paper_price_job',
+                    'trade_monitor_job', 'strategy_cycle_job', 'ai_agent_job', 'market_maker_job',
+                    'sharp_follow_poll_job', 'sharp_follow_resolve_job',
+                    'daily_summary_job', 'weekly_trade_analysis_job'):
+            scheduler.remove_job(jid)
+        logger.info("Polymarket jobs off (polymarket_jobs_enabled=False); oai_tracker stays on")
     scheduler.start()
 
     # Initial scan
-    asyncio.create_task(scan_for_suspicious_activity())
+    if settings.polymarket_jobs_enabled:
+        asyncio.create_task(scan_for_suspicious_activity())
 
     # Hyperliquid insider detector: websocket trade feed (alerts only)
     from . import hl_insider
