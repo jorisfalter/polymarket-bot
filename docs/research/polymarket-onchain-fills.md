@@ -82,6 +82,6 @@ Regel: BUY ≥$5k binnen 6u (of longshot ≤5c, ≥5.000 shares, ≥$50) op éé
 
 - Met "≤3 markten" (zoals op Hyperliquid) zou `0x31a5` gemist zijn, daarom ≤5.
 - De zes verse "Iran by Feb 28"-wallets uit het nieuws zaten in een andere markt; niet apart getest.
-- **Paris-weer (april):** de "insider"-wallets kochten in hun eerste week longshots in 43 weermarkten (Busan, Londen, Madrid, …). Dat is een strooistrategie, geen voorkennis; de regel vlagt ze terecht niet.
+- **Paris-weer (april):** wél een echt geval: Météo-France diende klacht in over manipulatie van de sensor op Charles de Gaulle (FT, 22/4). De wallets strooiden daarnaast kleine longshots over tientallen weermarkten (Busan, Londen, Madrid, …), dus de verse-wallet-regel mist ze. Daarom een tweede patroon **`concentrated_longshot`**: een longshot (≥5.000 shares, ≤5c, ≥$20) die ≥5× zo groot is als de mediane andere positie van de wallet. `0xf1faf3f6…`: Paris 21°C 6/4 = 63× de mediaan, Paris 22°C 15/4 = 19×. Ruis onbekend → voorlopig alleen journal + pagina, geen Telegram.
 - **KPMG-wallets:** terugkerende wallets met kleine inzetten op earnings-markten; past niet in "verse wallet". Dat patroon zat in `sharp_follow.py` (paper), dat nu uit staat met de andere Polymarket-jobs.
 - Ruis: in het meeluister-uur waren er 6 niet-sport-kandidaten boven de drempel, geen enkele vers.

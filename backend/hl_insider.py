@@ -227,6 +227,10 @@ def _funder_line(f: Optional[Dict]) -> str:
 
 
 async def _alert(rec: Dict):
+    # Main-dex crypto (ADA, XTEN, ...): journal + page only. Joris 2026-12-01: real inside
+    # information on crypto is very rare; the HIP-3 stock/index/pre-IPO markets are the point.
+    if ":" not in rec["coin"]:
+        return
     today = rec["ts"][:10]
     if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
            and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
@@ -366,7 +370,7 @@ async def _follow_up(c: httpx.AsyncClient, j: List[Dict]):
     (the ANT short went from $5M to $10M within an hour of the flag)."""
     cutoff = (time.time() - FOLLOW_DAYS * 86400) * 1000
     for f in [r for r in j if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
-              and r["t_ms"] > cutoff]:
+              and r["t_ms"] > cutoff and ":" in r["coin"]]:  # main-dex crypto: no Telegram (see _alert)
         fol = [r for r in j if r.get("event") == "FOLLOW" and r["flag_ts"] == f["ts"]]
         if any(r["kind"] == "closed" for r in fol):
             continue

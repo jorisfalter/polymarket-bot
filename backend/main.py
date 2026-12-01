@@ -584,6 +584,9 @@ async def lifespan(app: FastAPI):
                     'daily_summary_job', 'weekly_trade_analysis_job'):
             scheduler.remove_job(jid)
         logger.info("Polymarket jobs off (polymarket_jobs_enabled=False); oai_tracker stays on")
+    if not settings.research_agent_enabled:
+        for jid in ('research_agent_job', 'paper_trade_tick_job'):
+            scheduler.remove_job(jid)
     scheduler.start()
 
     # Initial scan

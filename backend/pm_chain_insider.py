@@ -46,7 +46,9 @@ WINDOW_S = 6 * 3600
 MIN_USD = 5000
 LONGSHOT_PX = 0.05
 LONGSHOT_SHARES = 5000
-LONGSHOT_MIN_USD = 50
+LONGSHOT_MIN_USD = 20          # Paris CDG wallet: $28 for 14,753 shares
+CONC_RATIO = 5                 # longshot >= 5x the wallet's median other position (Paris pattern)
+CONC_HISTORY_CAP = 3000
 FRESH_DAYS = 7
 MAX_MARKETS = 5
 HISTORY_CAP = 1000             # more actions than this = not a fresh wallet
@@ -131,7 +133,7 @@ async def _market(c: httpx.AsyncClient, tok: str) -> Optional[Dict]:
     return m
 
 
-async def _wallet(c: httpx.AsyncClient, user: str) -> Optional[Dict]:
+async def _wallet(c: httpx.AsyncClient, user: str, cap: int = HISTORY_CAP) -> Optional[Dict]:
     rows, q = [], {"user": user, "limit": 500}
     while True:
         j = (await c.get(f"{DATA_API}/activity", params=q)).json()
@@ -139,17 +141,30 @@ async def _wallet(c: httpx.AsyncClient, user: str) -> Optional[Dict]:
         p = j.get("pagination", {})
         if not p.get("has_more"):
             break
-        if len(rows) >= HISTORY_CAP:
+        if len(rows) >= cap:
             return None  # long history = not fresh
         q["cursor"] = p["next_cursor"]
     if not rows:
         return {"age_days": 0.0, "markets": [], "n_actions": 0}
     first = min(r["timestamp"] for r in rows)
-    mk = []
+    mk, sh = [], defaultdict(float)
     for r in sorted(rows, key=lambda x: x["timestamp"]):
-        if r.get("type") == "TRADE" and r.get("title") and r["title"] not in mk:
-            mk.append(r["title"])
-    return {"age_days": round((time.time() - first) / 86400, 2), "markets": mk, "n_actions": len(rows)}
+        if r.get("type") == "TRADE" and r.get("title"):
+            if r["title"] not in mk:
+                mk.append(r["title"])
+            if r.get("side") == "BUY":
+                sh[r["title"]] += float(r.get("size") or 0)
+    return {"age_days": round((time.time() - first) / 86400, 2), "markets": mk, "n_actions": len(rows),
+            "buy_shares": dict(sh)}
+
+
+def _concentration(w: Dict, question: str, shares: float) -> Optional[float]:
+    """This longshot vs the wallet's median BUY size in its other markets (>= 3 needed)."""
+    others = sorted(v for k, v in w.get("buy_shares", {}).items() if k != question and v > 0)
+    if len(others) < 3:
+        return None
+    med = others[len(others) // 2]
+    return round(shares / med, 1) if med else None
 
 
 def _recent_flag(user: str, tok: str, j: List[Dict]) -> bool:
@@ -163,7 +178,8 @@ def _esc(s) -> str:
 
 async def _alert(rec: Dict):
     today = rec["ts"][:10]
-    if sum(1 for r in _read() if r.get("event") == "FLAG" and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
+    if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern", "fresh_wallet") == "fresh_wallet"
+           and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
         return
     try:
         from .integrations import send_telegram
@@ -194,10 +210,17 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
         w = await _wallet(c, owner)
         why = ("long_history" if not w else "old_wallet" if w["age_days"] > FRESH_DAYS
                else "many_markets" if len(w["markets"]) > MAX_MARKETS else None)
+    pattern, conc = "fresh_wallet", None
+    if why in ("old_wallet", "many_markets", "long_history") and longshot:
+        # Paris-CDG pattern: a wallet that sprays small longshots, then one far bigger
+        w2 = w if w else await _wallet(c, owner, CONC_HISTORY_CAP)
+        conc = _concentration(w2, m["question"], shares) if w2 else None
+        if conc and conc >= CONC_RATIO:
+            w, why, pattern = w2, None, "concentrated_longshot"
     if why:
         _state["skipped"][why] += 1
         return
-    rec = {"event": "FLAG", "ts": _now_iso(), "t": time.time(), "user": owner, "tok": tok,
+    rec = {"event": "FLAG", "pattern": pattern, "concentration": conc, "ts": _now_iso(), "t": time.time(), "user": owner, "tok": tok,
            "question": m["question"], "outcome": m["outcome"], "event_slug": m["event_slug"],
            "condition_id": m["condition_id"], "market_end": m["end"], "market_volume": m["volume"],
            "usd": round(usd), "shares": round(shares), "avg_px": round(usd / shares, 4) if shares else None,
@@ -205,7 +228,8 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     _append(rec)
     _state["flags"] += 1
     logger.warning(f"pm_insider FLAG {m['question'][:60]} {m['outcome']} ${usd:,.0f} wallet {w['age_days']}d")
-    await _alert(rec)
+    if pattern == "fresh_wallet":  # concentrated_longshot: journal + page only until we know its noise
+        await _alert(rec)
 
 
 async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):

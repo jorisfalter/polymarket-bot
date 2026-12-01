@@ -187,6 +187,10 @@ class Settings(BaseSettings):
     # switched off per Joris 2026-12-01 ("Polymarket mag voorlopig uit"). The
     # OpenAI valuation tracker and the daily market-leaders snapshot keep running.
     polymarket_jobs_enabled: bool = False
+    # Research agent (newsletters/Reddit/YouTube -> LLM ideas -> paper trades) + its daily
+    # paper tick: off per Joris 2026-12-01. OpenRouter credits ran out 2026-11-09; 36 closed
+    # paper trades averaged -4.5% (17 winners).
+    research_agent_enabled: bool = False
 
     # Dashboard auth — magic-link login via Telegram. AUTH_SECRET is REQUIRED:
     # without it every route except /healthz returns 503 (fail-closed).
