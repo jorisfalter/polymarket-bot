@@ -47,6 +47,7 @@ MIN_USD = 5000
 LONGSHOT_PX = 0.05
 LONGSHOT_SHARES = 5000
 LONGSHOT_MIN_USD = 20          # Paris CDG wallet: $28 for 14,753 shares
+LONGSHOT_TG_MIN_USD = 250      # Telegram only from here; $27 Clarity-Act lottery ticket (1/12) was noise
 CONC_RATIO = 5                 # longshot >= 5x the wallet's median other position (Paris pattern)
 CONC_HISTORY_CAP = 3000
 FAR_LONGSHOT_DAYS = 60         # longshot on a market ending later than this = lottery ticket (2027 elections)
@@ -202,6 +203,8 @@ def _esc(s) -> str:
 
 
 async def _alert(rec: Dict):
+    if rec["longshot"] and rec["usd"] < LONGSHOT_TG_MIN_USD:
+        return  # journal + page only
     today = rec["ts"][:10]
     if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern", "fresh_wallet") == "fresh_wallet"
            and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
