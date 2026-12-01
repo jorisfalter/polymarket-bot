@@ -1600,6 +1600,20 @@ async def hl_insider_status():
     return await asyncio.to_thread(get_status)
 
 
+@app.get("/api/hl-copy/status")
+async def hl_copy_status():
+    from .hl_copy import get_status
+    return await asyncio.to_thread(get_status)
+
+
+@app.get("/hyperliquid")
+async def serve_hyperliquid():
+    return FileResponse(
+        "frontend/hyperliquid.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
+    )
+
+
 @app.get("/api/listing-fade/status")
 async def listing_fade_status():
     """Paper shorts of coins after a CEX spot-listing pump (Hyperliquid, BTC-hedged)."""

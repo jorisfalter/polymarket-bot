@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HL Insiders | AI Trading</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css?v=16">
+    <script src="/static/theme.js?v=2"></script>
+    <style>
+        .panel { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+        .panel h3 { font-size: 14px; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 14px 0; letter-spacing: 0.5px; }
+        .panel .sub { font-size: 11px; color: var(--text-muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+        .scoreboard { background: linear-gradient(135deg, rgba(255,170,0,0.06), rgba(0,212,255,0.06)); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+        .scoreboard .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
+        @media (max-width: 768px) { .scoreboard .row { grid-template-columns: repeat(2, 1fr); } }
+        .scoreboard .stat { text-align: center; }
+        .scoreboard .stat .value { font-family: var(--font-mono); font-size: 22px; font-weight: 600; color: var(--text-primary); }
+        .scoreboard .stat .label { font-size: 10px; text-transform: uppercase; color: var(--text-secondary); margin-top: 4px; letter-spacing: 0.5px; }
+        .pos { color: var(--accent-primary); } .neg { color: var(--accent-danger); } .muted { color: var(--text-muted); }
+        .tbl-wrap { overflow-x: auto; }
+        table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+        table.tbl th { text-align: left; font-size: 10px; text-transform: uppercase; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-color); font-weight: 600; letter-spacing: 0.4px; white-space: nowrap; }
+        table.tbl td { padding: 8px; border-bottom: 1px solid var(--border-color); color: var(--text-primary); vertical-align: top; }
+        table.tbl tr:last-child td { border-bottom: none; }
+        table.tbl .num { font-family: var(--font-mono); text-align: right; white-space: nowrap; }
+        table.tbl a { color: var(--accent-secondary); text-decoration: none; }
+        .tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--bg-tertiary); color: var(--text-secondary); margin: 1px 2px 1px 0; white-space: nowrap; }
+        .tag.short { color: var(--accent-danger); } .tag.long { color: var(--accent-primary); }
+        .small { font-size: 11px; color: var(--text-secondary); line-height: 1.5; }
+        .empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 20px; font-style: italic; }
+        .mono { font-family: var(--font-mono); }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <header class="header">
+            <div class="header-left">
+                <div class="logo">
+                    <span class="logo-icon">₿</span>
+                    <span class="logo-text">CRYPTO<span class="logo-highlight">BOARD</span></span>
+                </div>
+                <span class="tagline">Hyperliquid insider-detector — alerts only</span>
+            </div>
+            <div class="header-right">
+                <nav class="main-nav">
+                    <a href="/agent" class="nav-link"><span class="nav-icon">🎯</span><span class="nav-text">Polymarket</span></a>
+                    <a href="/stocks" class="nav-link"><span class="nav-icon">📈</span><span class="nav-text">Stocks</span></a>
+                    <a href="/crypto" class="nav-link active"><span class="nav-icon">₿</span><span class="nav-text">Crypto</span></a>
+                </nav>
+                <button id="theme-toggle" class="theme-toggle" onclick="toggleTheme()">🌙 Dark</button>
+            </div>
+        </header>
+
+        <div class="main-content single-panel">
+            <div class="sub-nav">
+                <a href="/crypto" class="sub-link">Dashboard</a>
+                <a href="/hyperliquid" class="sub-link active">HL Insiders</a>
+                <a href="/playbook?board=crypto" class="sub-link">Playbook</a>
+            </div>
+
+            <div class="scoreboard"><div class="row">
+                <div class="stat"><div class="value" id="s-markets">--</div><div class="label">Markten gevolgd</div></div>
+                <div class="stat"><div class="value" id="s-feed">--</div><div class="label">Laatste trade (s geleden)</div></div>
+                <div class="stat"><div class="value" id="s-flags">--</div><div class="label">Vlaggen totaal</div></div>
+                <div class="stat"><div class="value" id="s-24">--</div><div class="label">24u: juiste richting</div></div>
+                <div class="stat"><div class="value" id="s-72">--</div><div class="label">72u: juiste richting</div></div>
+            </div></div>
+
+            <div class="panel">
+                <h3>🚩 Gevlagde wallets <span class="sub">— nieuwste eerst; "nu" komt live uit Hyperliquid</span></h3>
+                <div class="tbl-wrap" id="flags"><div class="empty">Laden…</div></div>
+            </div>
+
+            <div class="panel">
+                <h3>🧭 Volg-trades <span class="sub">— echt geld, per trade door Joris goedgekeurd</span></h3>
+                <div class="tbl-wrap" id="copies"><div class="empty">Laden…</div></div>
+            </div>
+
+            <div class="panel small">
+                <b>Hoe lees je dit?</b> Een vlag = verse wallet (&lt;7 dagen) die in 6 uur netto ≥ max($50k, 1% van de open posities) in één markt zette en die positie nog heeft.
+                <b>Storten → gokken</b> = binnen 48u na een storting (gaat naar Telegram); <b>winst doorrollen</b> = gokt met eerdere winst (alleen hier).
+                "Beweging" = koersbeweging in de richting van de wallet na 24u/72u (positief = hij had gelijk).
+            </div>
+        </div>
+    </div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd = v => v == null ? '–' : (Math.abs(v) >= 1e6 ? '$' + (v/1e6).toFixed(2) + 'M' : Math.abs(v) >= 1e3 ? '$' + (v/1e3).toFixed(1) + 'k' : '$' + Number(v).toFixed(2));
+const pct = v => v == null ? '–' : `<span class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%</span>`;
+const when = ts => new Date(ts).toLocaleString('nl-BE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
+const wlink = a => `<a class="mono" href="https://hypurrscan.io/address/${esc(a)}" target="_blank" rel="noopener">${esc(short(a))}</a>`;
+const mlink = c => `<a href="https://app.hyperliquid.xyz/trade/${encodeURIComponent(c)}" target="_blank" rel="noopener">${esc(c)}</a>`;
+
+function funder(f) {
+    if (!f) return '<span class="muted">–</span>';
+    if (f.source === 'service') return `🏦 dienst/app ${wlink(f.address)}<br><span class="muted">stuurt naar ${esc(f.distinct_recipients_seen)}+ wallets</span>`;
+    if (f.source === 'hyperliquid_wallet') return `💰 HL-wallet ${wlink(f.address)}<br><span class="muted">${usd(f.sent_usd)} · ${Math.round(f.age_days)}d oud · nu ${usd(f.account_value)}</span>`;
+    return '🌉 extern (bridge/beurs)';
+}
+
+async function livePos(user, coin) {
+    const dex = coin.includes(':') ? coin.split(':')[0] : '';
+    try {
+        const r = await fetch('https://api.hyperliquid.xyz/info', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({type: 'clearinghouseState', user, dex})});
+        const st = await r.json();
+        const p = (st.assetPositions || []).map(x => x.position).find(x => x.coin === coin);
+        return p ? p : {szi: '0'};
+    } catch (e) { return null; }
+}
+
+async function load() {
+    const [st, cp] = await Promise.all([
+        fetch('/api/hl-insider/status').then(r => r.json()),
+        fetch('/api/hl-copy/status').then(r => r.json()).catch(() => null)]);
+    const f = st.feed || {};
+    document.getElementById('s-markets').textContent = f.markets ?? '--';
+    document.getElementById('s-feed').textContent = f.seconds_since_last_msg ?? '--';
+    document.getElementById('s-flags').textContent = st.n_flags;
+    const o = x => x && x.n ? `${x.right_direction}/${x.n}` : '0';
+    document.getElementById('s-24').textContent = o(st.outcome_24h);
+    document.getElementById('s-72').textContent = o(st.outcome_72h);
+
+    const outs = {}; (st.outcomes || []).forEach(r => outs[r.flag_ts + '|' + r.horizon_h] = r);
+    const fol = {}; (st.follows || []).forEach(r => (fol[r.flag_ts] = fol[r.flag_ts] || []).push(r));
+    const flags = st.flags || [];
+    if (!flags.length) { document.getElementById('flags').innerHTML = '<div class="empty">Nog geen vlaggen.</div>'; }
+    else {
+        document.getElementById('flags').innerHTML = `<table class="tbl"><thead><tr>
+            <th>Wanneer</th><th>Markt</th><th>Wallet</th><th class="num">Positie bij vlag</th><th class="num">% OI</th>
+            <th>Patroon</th><th>Geld kwam van</th><th class="num">24u</th><th class="num">72u</th><th class="num">Nu</th><th>Verloop</th></tr></thead><tbody>
+            ${flags.map((r, i) => `<tr>
+                <td class="mono">${when(r.ts)}</td>
+                <td>${mlink(r.coin)}<br><span class="tag ${esc(r.side)}">${esc(r.side).toUpperCase()}</span>${r.new_market ? '<span class="tag">🆕 nieuw</span>' : ''}</td>
+                <td>${wlink(r.user)}<br><span class="muted">${r.wallet_age_days}d oud · ${(r.coins_traded || []).length} coin(s)</span></td>
+                <td class="num">${usd(r.position_usd)}<br><span class="muted">@ ${r.px}</span></td>
+                <td class="num">${r.pct_of_oi ?? '–'}%</td>
+                <td>${r.pattern === 'deposit_then_bet' ? '<span class="tag">storten → gokken</span><br><span class="muted">' + usd(r.deposits_usd) + ' gestort, ' + r.hours_since_last_deposit + 'u ervoor</span>' : '<span class="tag">winst doorrollen</span>'}</td>
+                <td class="small">${funder(r.funder)}</td>
+                <td class="num">${outs[r.ts + '|24'] ? pct(outs[r.ts + '|24'].move_in_flag_direction_pct) : '<span class="muted">wacht</span>'}</td>
+                <td class="num">${outs[r.ts + '|72'] ? pct(outs[r.ts + '|72'].move_in_flag_direction_pct) : '<span class="muted">wacht</span>'}</td>
+                <td class="num" id="live-${i}"><span class="muted">…</span></td>
+                <td class="small">${(fol[r.ts] || []).slice().reverse().map(x => x.kind === 'grow'
+                    ? `📈 ${when(x.ts)}: ${usd(x.position_usd)}` : `🏁 ${when(x.ts)}: gesloten${x.flipped ? ' (omgedraaid)' : ''}${x.realized_pnl != null ? ', ' + usd(x.realized_pnl) : ''}`).join('<br>') || '<span class="muted">–</span>'}</td>
+            </tr>`).join('')}</tbody></table>`;
+        flags.forEach(async (r, i) => {
+            const p = await livePos(r.user, r.coin);
+            const el = document.getElementById('live-' + i);
+            if (!p) { el.innerHTML = '<span class="muted">?</span>'; return; }
+            const szi = parseFloat(p.szi);
+            if (!szi) { el.innerHTML = '<span class="muted">gesloten</span>'; return; }
+            const side = szi > 0 ? 'long' : 'short';
+            el.innerHTML = `<span class="tag ${side}">${side.toUpperCase()}</span> ${usd(parseFloat(p.positionValue))}<br>` +
+                `<span class="${parseFloat(p.unrealizedPnl) >= 0 ? 'pos' : 'neg'}">${usd(parseFloat(p.unrealizedPnl))}</span>` +
+                (p.liquidationPx ? `<br><span class="muted">liq ${parseFloat(p.liquidationPx).toPrecision(5)}</span>` : '');
+        });
+    }
+
+    const cel = document.getElementById('copies');
+    if (!cp) { cel.innerHTML = '<div class="empty">Niet beschikbaar.</div>'; return; }
+    const rows = [...(cp.open || []).map(r => ({...r, open: true})), ...(cp.closed || [])];
+    const opens = {}; (cp.open || []).forEach(r => opens[r.copy_id] = r);
+    if (!rows.length) { cel.innerHTML = '<div class="empty">Geen volg-trades.</div>'; return; }
+    cel.innerHTML = `<table class="tbl"><thead><tr><th>Status</th><th>Onze markt</th><th>Volgt</th><th class="num">Instap</th><th class="num">Inzet</th><th>Resultaat</th></tr></thead><tbody>
+        ${rows.map(r => r.open ? `<tr>
+            <td>🟢 open sinds ${when(r.ts)}</td><td>${mlink(r.our_coin)} <span class="tag ${esc(r.side)}">${esc(r.side).toUpperCase()}</span></td>
+            <td>${wlink(r.target_user)} op ${esc(r.target_coin)}</td><td class="num">${r.sz} @ ${r.entry_px}</td>
+            <td class="num">$${r.margin_usd} · ${r.lev}x</td><td class="small">sluit zodra de gevolgde wallet sluit</td></tr>`
+          : `<tr><td>⚪ gesloten ${when(r.ts)}</td><td>${mlink(r.our_coin)} <span class="tag ${esc(r.side)}">${esc(r.side).toUpperCase()}</span></td>
+            <td colspan="3" class="small">${esc(r.reason)}</td><td class="num"><span class="${r.pnl_usd >= 0 ? 'pos' : 'neg'}">${usd(r.pnl_usd)}</span></td></tr>`).join('')}
+        </tbody></table>`;
+}
+load();
+</script>
+</body>
+</html>

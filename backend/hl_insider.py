@@ -460,4 +460,5 @@ def get_status() -> Dict:
                      "candidates_since_start": _state["candidates"], "flags_since_start": _state["flags"]},
             "n_flags": len(flags), "outcome_24h": summ(24), "outcome_72h": summ(72),
             "by_pattern": {p: {"24h": summ(24, p), "72h": summ(72, p)} for p in ("deposit_then_bet", "rolling_winnings")},
-            "flags": flags[-30:][::-1], "outcomes": outs[-30:][::-1]}
+            "flags": flags[-30:][::-1], "outcomes": outs[-30:][::-1],
+            "follows": [r for r in j if r.get("event") == "FOLLOW"][-50:][::-1]}
