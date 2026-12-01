@@ -48,6 +48,10 @@ NEW_MARKETS_POLL_S = 15 * 60   # look for new listings and subscribe them on the
 NEW_MARKET_DAYS = 7
 STALE_FEED_S = 15 * 60
 FRESH_MONEY_H = 48            # Telegram only when money came in shortly before the bet
+BIG_TRADES = DATA / "hl_big_trades.jsonl"
+BIG_USD = 1_000_000            # one taker order (fills grouped by tx hash) this large is logged
+BIG_USD_MAJOR = 5_000_000      # BTC/ETH/... have far more $1M orders; higher bar there
+BIG_FLUSH_S = 5
 MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
 SERVICE_MIN_DESTS = 50         # funder that sent to this many wallets = exchange/app, not a person
 
@@ -117,7 +121,11 @@ async def _load_markets(c: httpx.AsyncClient) -> Dict[str, Dict]:
             px = float(x.get("markPx") or 0)
             vol = float(x.get("dayNtlVlm") or 0)
             is_new = time.time() - _new_markets.get(name, 0) < NEW_MARKET_DAYS * 86400
-            if not px or (d is None and vol > MAJOR_VOL_USD and not is_new):
+            if not px:
+                continue
+            if d is None and vol > MAJOR_VOL_USD and not is_new:
+                # majors (BTC, ETH...): no insider check, only the big-trade log (Joris 1/12)
+                out[name] = {"oi_usd": float(x["openInterest"]) * px, "px": px, "dex": "", "new": False, "major": True}
                 continue
             if vol < 10_000 and not is_new:  # dead market
                 continue
@@ -259,6 +267,59 @@ def _recent_flag(user: str, coin: str, journal: List[Dict]) -> bool:
                for r in journal)
 
 
+_big: Dict[str, Dict] = {}
+
+
+def _track_big(t: Dict, usd: float, now: float):
+    """Group fills of one taker order (same tx hash) and log the order if it is big."""
+    h = t.get("hash") or ""
+    key = f"{t['coin']}|{h}" if h and h.strip("0x") else f"{t['coin']}|tid{t.get('tid')}"
+    b = _big.get(key)
+    if not b:
+        buyer, seller = t["users"]
+        b = _big[key] = {"t": now, "time_ms": t.get("time"), "coin": t["coin"], "hash": h,
+                         "side": "buy" if t.get("side") == "B" else "sell",
+                         "taker": buyer if t.get("side") == "B" else seller,
+                         "usd": 0.0, "sz": 0.0, "px_first": float(t["px"]), "px_last": float(t["px"]), "fills": 0}
+    b["usd"] += usd
+    b["sz"] += float(t["sz"])
+    b["px_last"] = float(t["px"])
+    b["fills"] += 1
+
+
+def _flush_big(now: float, force: bool = False):
+    for k in [k for k, b in _big.items() if force or now - b["t"] > BIG_FLUSH_S]:
+        b = _big.pop(k)
+        thr = BIG_USD_MAJOR if _markets.get(b["coin"], {}).get("major") else BIG_USD
+        if b["usd"] < thr:
+            continue
+        rec = {"ts": _now_iso(), **{k2: v for k2, v in b.items() if k2 != "t"}}
+        rec["usd"] = round(b["usd"])
+        rec["avg_px"] = b["usd"] / b["sz"] if b["sz"] else None
+        rec["slippage_pct"] = round((b["px_last"] / b["px_first"] - 1) * 100, 3)
+        try:
+            BIG_TRADES.parent.mkdir(parents=True, exist_ok=True)
+            with BIG_TRADES.open("a") as f:
+                f.write(json.dumps(rec) + "\n")
+        except Exception as e:
+            logger.debug(f"hl_insider: big-trade log failed: {e}")
+
+
+def get_big_trades(hours: float = 24, limit: int = 50) -> List[Dict]:
+    if not BIG_TRADES.exists():
+        return []
+    since = time.time() * 1000 - hours * 3600 * 1000
+    rows = []
+    for line in BIG_TRADES.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if (r.get("time_ms") or 0) >= since:
+            rows.append(r)
+    return sorted(rows, key=lambda r: -r["usd"])[:limit]
+
+
 async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
     now = time.time()
     hits = []
@@ -267,6 +328,9 @@ async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
         if coin not in _markets:
             continue
         usd = float(t["px"]) * float(t["sz"])
+        _track_big(t, usd, now)
+        if _markets[coin].get("major"):
+            continue
         buyer, seller = t["users"]
         for user, sign in ((buyer, 1), (seller, -1)):
             dq = _flows[(user, coin)]
@@ -350,6 +414,7 @@ async def run_forever():
                         msg = json.loads(raw)
                         if msg.get("channel") == "trades":
                             await _on_trades(c, msg["data"])
+                        _flush_big(time.time())
                         if len(_flows) > 200_000:
                             _prune()
                     _prune()

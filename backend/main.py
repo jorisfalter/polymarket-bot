@@ -1607,6 +1607,12 @@ async def earnings_gap_check(notify: bool = True):
 
 # --- Consumer-trend lane (paper, social arbitrage) -------------------------
 
+@app.get("/api/hl-big-trades")
+async def hl_big_trades(hours: float = 24, limit: int = 50):
+    from .hl_insider import get_big_trades
+    return await asyncio.to_thread(get_big_trades, hours, limit)
+
+
 @app.get("/api/hl-insider/status")
 async def hl_insider_status():
     from .hl_insider import get_status
