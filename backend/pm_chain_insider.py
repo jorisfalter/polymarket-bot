@@ -129,8 +129,28 @@ async def _market(c: httpx.AsyncClient, tok: str) -> Optional[Dict]:
              "sports": bool(m.get("sportsMarketType") or m.get("gameId")),
              "crypto_short": bool(CRYPTO_RE.search(m.get("question") or "")) or "up-or-down" in (ev.get("seriesSlug") or ""),
              "volume": round(float(m.get("volumeNum") or 0))}
+        if not m["sports"] and m["event_slug"]:
+            m["sports"] = "sports" in await _event_tags(c, m["event_slug"])
     _markets[tok] = m
     return m
+
+
+_event_tags_cache: Dict[str, set] = {}
+SPORT_TAGS = {"sports", "soccer", "esports", "nba", "nfl", "nhl", "mlb", "tennis", "golf", "f1", "ufc", "boxing", "cricket"}
+
+
+async def _event_tags(c: httpx.AsyncClient, slug: str) -> set:
+    """Season/futures markets (e.g. 'Will Roma win the Champions League?') have no gameId or
+    sportsMarketType; the event's tags still say Sports. Any sport tag -> {'sports'}."""
+    if slug not in _event_tags_cache:
+        tags = set()
+        try:
+            ev = (await c.get("https://gamma-api.polymarket.com/events", params={"slug": slug})).json()
+            tags = {t.get("slug") for t in (ev[0].get("tags") or [])} if ev else set()
+        except Exception:
+            pass
+        _event_tags_cache[slug] = {"sports"} if tags & SPORT_TAGS else tags
+    return _event_tags_cache[slug]
 
 
 async def _wallet(c: httpx.AsyncClient, user: str, cap: int = HISTORY_CAP) -> Optional[Dict]:
