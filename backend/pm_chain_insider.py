@@ -1,0 +1,348 @@
+"""Polymarket insider detector, read straight from Polygon (alerts only, no trading).
+
+Joris 2026-12-01: "laten we de polymarket insider bot terug opzetten, maar nba events zijn
+irrelevant". The old detector polled the Data API (latest 500 trades = ~39 seconds) and saw
+~14% of trades. Here every fill comes from the exchange contracts' OrderFilled logs.
+Research + backtest: docs/research/polymarket-onchain-fills.md.
+
+Rule (backtest: Maduro Jan-2026 found 0x31a5 33h before the news + 2 more; Iran strike 1):
+- a wallet BUYs one outcome for >= $5k within 6h, or a longshot (<= 5c) of >= 5,000 shares
+  for >= $50;
+- the market is not sports and not a short-term crypto price market;
+- the wallet is fresh: full history fits in 1,000 actions, first action <= 7 days ago,
+  <= 5 markets traded.
+Telegram max 5/day; journal data/pm_insider.jsonl; outcome after 24h/72h and at resolution.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Deque, Dict, List, Optional, Tuple
+
+import httpx
+from loguru import logger
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+JOURNAL = DATA / "pm_insider.jsonl"
+STATE = DATA / "pm_chain_state.json"
+TOPIC = "0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee"  # OrderFilled (exchange v2)
+EXCH = ["0xe111180000d2663c0091e4f400237545b87b996b", "0xe2222d279d744050d28e00520010520000310f59",
+        "0xe3333700ca9d93003f00f0f71f8515005f6c00aa"]
+RPCS = [("https://polygon.drpc.org", {"topics": [TOPIC]}),
+        ("https://polygon-bor-rpc.publicnode.com", {"topics": [TOPIC], "address": EXCH})]
+GAMMA = "https://gamma-api.polymarket.com/markets"
+DATA_API = "https://data-api.polymarket.com/v2"
+CLOB = "https://clob.polymarket.com"
+
+POLL_S = 4
+MAX_BLOCKS = 20
+BACKFILL_MAX = 1800            # ~1h of Polygon blocks; older gaps are skipped
+WINDOW_S = 6 * 3600
+MIN_USD = 5000
+LONGSHOT_PX = 0.05
+LONGSHOT_SHARES = 5000
+LONGSHOT_MIN_USD = 50
+FRESH_DAYS = 7
+MAX_MARKETS = 5
+HISTORY_CAP = 1000             # more actions than this = not a fresh wallet
+DEDUPE_S = 7 * 86400
+MAX_ALERTS_PER_DAY = 5
+STALE_S = 15 * 60
+CRYPTO_RE = re.compile(r"\b(bitcoin|ethereum|solana|xrp|btc|eth|sol|doge|bnb)\b.*\b(up or down|above|below|price|reach|dip|hit)\b", re.I)
+
+_flows: Dict[Tuple[str, str], Deque] = defaultdict(deque)
+_checked: Dict[Tuple[str, str], float] = {}
+_markets: Dict[str, Optional[Dict]] = {}
+_state = {"last_block": None, "last_log_ts": 0.0, "fills": 0, "candidates": 0, "flags": 0, "errors": 0,
+          "skipped": defaultdict(int)}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _append(rec: Dict):
+    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    with JOURNAL.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def _read() -> List[Dict]:
+    if not JOURNAL.exists():
+        return []
+    out = []
+    for line in JOURNAL.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+async def _rpc(c: httpx.AsyncClient, method: str, params_fn) -> object:
+    last = None
+    for url, f in RPCS:
+        try:
+            r = (await c.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params_fn(f)})).json()
+            if "result" in r:
+                return r["result"]
+            last = RuntimeError(str(r)[:200])
+        except Exception as e:
+            last = e
+    raise last
+
+
+def _decode(log: Dict) -> Dict:
+    """Each OrderFilled = one order owner's fill (topics[2]); the taker order's own leg has the
+    exchange as 'taker' but still the real owner in topics[2], so every party is counted once."""
+    d = log["data"][2:]
+    w = [d[i:i + 64] for i in range(0, len(d), 64)]
+    side, tok, ma, ta = int(w[0], 16), str(int(w[1], 16)), int(w[2], 16) / 1e6, int(w[3], 16) / 1e6
+    usdc, shares = (ma, ta) if side == 0 else (ta, ma)
+    return {"owner": "0x" + log["topics"][2][-40:], "buy": side == 0, "tok": tok, "usdc": usdc, "shares": shares}
+
+
+async def _market(c: httpx.AsyncClient, tok: str) -> Optional[Dict]:
+    if tok in _markets:
+        return _markets[tok]
+    m = None
+    for extra in ({}, {"closed": "true"}):
+        r = await c.get(GAMMA, params={"clob_token_ids": tok, **extra})
+        j = r.json() if r.status_code == 200 else []
+        if j:
+            m = j[0]
+            break
+    if m:
+        ev = (m.get("events") or [{}])[0]
+        toks = json.loads(m.get("clobTokenIds") or "[]")
+        outs = json.loads(m.get("outcomes") or "[]")
+        m = {"question": m.get("question"), "slug": m.get("slug"), "event_slug": ev.get("slug"),
+             "condition_id": m.get("conditionId"), "end": m.get("endDate"),
+             "outcome": outs[toks.index(tok)] if tok in toks and len(outs) == len(toks) else None,
+             "sports": bool(m.get("sportsMarketType") or m.get("gameId")),
+             "crypto_short": bool(CRYPTO_RE.search(m.get("question") or "")) or "up-or-down" in (ev.get("seriesSlug") or ""),
+             "volume": round(float(m.get("volumeNum") or 0))}
+    _markets[tok] = m
+    return m
+
+
+async def _wallet(c: httpx.AsyncClient, user: str) -> Optional[Dict]:
+    rows, q = [], {"user": user, "limit": 500}
+    while True:
+        j = (await c.get(f"{DATA_API}/activity", params=q)).json()
+        rows += j.get("data", [])
+        p = j.get("pagination", {})
+        if not p.get("has_more"):
+            break
+        if len(rows) >= HISTORY_CAP:
+            return None  # long history = not fresh
+        q["cursor"] = p["next_cursor"]
+    if not rows:
+        return {"age_days": 0.0, "markets": [], "n_actions": 0}
+    first = min(r["timestamp"] for r in rows)
+    mk = []
+    for r in sorted(rows, key=lambda x: x["timestamp"]):
+        if r.get("type") == "TRADE" and r.get("title") and r["title"] not in mk:
+            mk.append(r["title"])
+    return {"age_days": round((time.time() - first) / 86400, 2), "markets": mk, "n_actions": len(rows)}
+
+
+def _recent_flag(user: str, tok: str, j: List[Dict]) -> bool:
+    cut = time.time() - DEDUPE_S
+    return any(r.get("event") == "FLAG" and r["user"] == user and r["tok"] == tok and r["t"] > cut for r in j)
+
+
+def _esc(s) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+async def _alert(rec: Dict):
+    today = rec["ts"][:10]
+    if sum(1 for r in _read() if r.get("event") == "FLAG" and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
+        return
+    try:
+        from .integrations import send_telegram
+        kind = (f"longshot: {rec['shares']:,} shares @ gem. {rec['avg_px']*100:.1f}c "
+                f"(${rec['usd']:,} → ${rec['shares']:,} bij gelijk)") if rec["longshot"] else \
+               f"${rec['usd']:,} @ gem. {rec['avg_px']*100:.0f}c (→ ${rec['shares']:,} bij gelijk)"
+        url = f"https://polymarket.com/event/{rec['event_slug']}" if rec.get("event_slug") else "https://polymarket.com"
+        msg = (f"🕵️ <b>Polymarket: verse wallet, grote gok</b>\n"
+               f"<b>{_esc(rec['question'])}</b> → <b>{_esc(rec['outcome'])}</b>\n"
+               f"{kind}\n"
+               f"Wallet {rec['wallet_age_days']} dagen oud, {len(rec['markets'])} markt(en): "
+               f"{_esc('; '.join(m[:40] for m in rec['markets'][:4]))}\n"
+               f"<a href=\"{url}\">markt</a> · <a href=\"https://polymarket.com/profile/{rec['user']}\">wallet</a>\n"
+               f"<i>Alleen detectie; uitkomst volgt.</i>")
+        await send_telegram(msg, disable_web_page_preview=True)
+    except Exception as e:
+        logger.warning(f"pm_insider: telegram failed: {e}")
+
+
+async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares: float, longshot: bool):
+    _state["candidates"] += 1
+    m = await _market(c, tok)
+    why = ("no_market" if not m else "sports" if m["sports"] else "crypto_short" if m["crypto_short"] else None)
+    if not why and _recent_flag(owner, tok, _read()):
+        why = "already_flagged"
+    w = None
+    if not why:
+        w = await _wallet(c, owner)
+        why = ("long_history" if not w else "old_wallet" if w["age_days"] > FRESH_DAYS
+               else "many_markets" if len(w["markets"]) > MAX_MARKETS else None)
+    if why:
+        _state["skipped"][why] += 1
+        return
+    rec = {"event": "FLAG", "ts": _now_iso(), "t": time.time(), "user": owner, "tok": tok,
+           "question": m["question"], "outcome": m["outcome"], "event_slug": m["event_slug"],
+           "condition_id": m["condition_id"], "market_end": m["end"], "market_volume": m["volume"],
+           "usd": round(usd), "shares": round(shares), "avg_px": round(usd / shares, 4) if shares else None,
+           "longshot": longshot, "wallet_age_days": w["age_days"], "markets": w["markets"], "n_actions": w["n_actions"]}
+    _append(rec)
+    _state["flags"] += 1
+    logger.warning(f"pm_insider FLAG {m['question'][:60]} {m['outcome']} ${usd:,.0f} wallet {w['age_days']}d")
+    await _alert(rec)
+
+
+async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):
+    now = time.time()
+    todo = []
+    for f in fills:
+        if not f["buy"] or f["shares"] <= 0:
+            continue
+        k = (f["owner"], f["tok"])
+        dq = _flows[k]
+        dq.append((now, f["usdc"], f["shares"]))
+        while dq and dq[0][0] < now - WINDOW_S:
+            dq.popleft()
+        usd = sum(x[1] for x in dq)
+        lo = [x for x in dq if x[2] and x[1] / x[2] <= LONGSHOT_PX]
+        lo_sh, lo_usd = sum(x[2] for x in lo), sum(x[1] for x in lo)
+        longshot = lo_sh >= LONGSHOT_SHARES and lo_usd >= LONGSHOT_MIN_USD
+        if (usd >= MIN_USD or longshot) and now - _checked.get(k, 0) > 3600:
+            _checked[k] = now
+            todo.append((f["owner"], f["tok"], usd, sum(x[2] for x in dq), longshot))
+    for t in todo:
+        try:
+            await _check(c, *t)
+        except Exception as e:
+            logger.warning(f"pm_insider: check failed: {str(e)[:200]}")
+
+
+def _prune():
+    cut = time.time() - WINDOW_S
+    for k in [k for k, dq in _flows.items() if not dq or dq[-1][0] < cut]:
+        del _flows[k]
+    for k in [k for k, t in _checked.items() if t < cut]:
+        del _checked[k]
+    if len(_markets) > 20000:
+        _markets.clear()
+
+
+async def run_forever():
+    """Background task: poll OrderFilled logs block by block (no gaps, ~4s behind the chain)."""
+    try:
+        _state["last_block"] = json.loads(STATE.read_text()).get("last_block")
+    except Exception:
+        pass
+    last_save = last_prune = 0.0
+    async with httpx.AsyncClient(timeout=30) as c:
+        while True:
+            try:
+                head = int(await _rpc(c, "eth_blockNumber", lambda f: []), 16)
+                nxt = _state["last_block"] + 1 if _state["last_block"] else head
+                if head - nxt > BACKFILL_MAX:
+                    logger.warning(f"pm_insider: gap of {head - nxt} blocks, skipping to head-{BACKFILL_MAX}")
+                    nxt = head - BACKFILL_MAX
+                if nxt > head:
+                    await asyncio.sleep(POLL_S)
+                    continue
+                to = min(head, nxt + MAX_BLOCKS)
+                logs = await _rpc(c, "eth_getLogs", lambda f: [{**f, "fromBlock": hex(nxt), "toBlock": hex(to)}])
+                fills = [_decode(l) for l in logs if l.get("topics", [None])[0] == TOPIC]
+                _state["fills"] += len(fills)
+                if fills:
+                    _state["last_log_ts"] = time.time()
+                await _on_fills(c, fills)
+                _state["last_block"] = to
+                if time.time() - last_save > 60:
+                    STATE.write_text(json.dumps({"last_block": to}))
+                    last_save = time.time()
+                if time.time() - last_prune > 600:
+                    _prune()
+                    last_prune = time.time()
+                if to == head:
+                    await asyncio.sleep(POLL_S)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                _state["errors"] += 1
+                logger.warning(f"pm_insider: poll error: {str(e)[:200]}")
+                await asyncio.sleep(10)
+
+
+async def _price(c: httpx.AsyncClient, r: Dict) -> Tuple[Optional[float], Optional[bool]]:
+    """(current price of the flagged outcome, resolved?)"""
+    m = (await c.get(GAMMA, params={"clob_token_ids": r["tok"], "closed": "true"})).json() or \
+        (await c.get(GAMMA, params={"clob_token_ids": r["tok"]})).json()
+    if m:
+        toks = json.loads(m[0].get("clobTokenIds") or "[]")
+        px = json.loads(m[0].get("outcomePrices") or "[]")
+        if r["tok"] in toks and len(px) == len(toks):
+            return float(px[toks.index(r["tok"])]), bool(m[0].get("closed"))
+    mid = (await c.get(f"{CLOB}/midpoint", params={"token_id": r["tok"]})).json()
+    return (float(mid["mid"]) if mid.get("mid") else None), None
+
+
+async def check_outcomes_and_health():
+    """Every 30 min: 24h/72h price of flagged outcomes, resolution, and a stale-feed warning."""
+    if _state["last_log_ts"] and time.time() - _state["last_log_ts"] > STALE_S:
+        logger.warning(f"pm_insider: no fills for {int(time.time() - _state['last_log_ts'])}s")
+    j = _read()
+    done = {(r["flag_ts"], r["kind"]) for r in j if r.get("event") == "OUTCOME"}
+    now = time.time()
+    async with httpx.AsyncClient(timeout=20) as c:
+        for r in (x for x in j if x.get("event") == "FLAG"):
+            if (r["ts"], "resolved") in done:
+                continue
+            due = [h for h in (24, 72) if (r["ts"], f"{h}h") not in done and now >= r["t"] + h * 3600]
+            try:
+                px, resolved = await _price(c, r)
+            except Exception:
+                continue
+            if px is None:
+                continue
+            kinds = [f"{h}h" for h in due] + (["resolved"] if resolved else [])
+            for k in kinds:
+                rec = {"event": "OUTCOME", "ts": _now_iso(), "flag_ts": r["ts"], "kind": k, "px": px,
+                       "move_pct": round((px / r["avg_px"] - 1) * 100, 1) if r.get("avg_px") else None,
+                       "pnl_usd": round(r["shares"] * px - r["usd"]) if k == "resolved" else None}
+                _append(rec)
+                if k == "resolved":
+                    try:
+                        from .integrations import send_telegram
+                        won = px >= 0.99
+                        await send_telegram(
+                            f"🏁 <b>Polymarket-vlag afgerekend</b>: {_esc(r['question'])} → {_esc(r['outcome'])}: "
+                            f"{'✅ gewonnen' if won else '❌ verloren'} (wallet ${rec['pnl_usd']:+,})",
+                            disable_web_page_preview=True)
+                    except Exception as e:
+                        logger.warning(f"pm_insider: telegram failed: {e}")
+
+
+def get_status() -> Dict:
+    j = _read()
+    flags = [r for r in j if r.get("event") == "FLAG"]
+    outs = [r for r in j if r.get("event") == "OUTCOME"]
+    res = [r for r in outs if r["kind"] == "resolved"]
+    return {"feed": {"last_block": _state["last_block"], "fills_since_start": _state["fills"],
+                     "seconds_since_last_fill": round(time.time() - _state["last_log_ts"]) if _state["last_log_ts"] else None,
+                     "candidates_since_start": _state["candidates"], "flags_since_start": _state["flags"],
+                     "skipped": dict(_state["skipped"]),
+                     "errors": _state["errors"]},
+            "n_flags": len(flags), "resolved": len(res), "won": sum(1 for r in res if r["px"] >= 0.99),
+            "flags": flags[-50:][::-1], "outcomes": outs[-100:][::-1]}

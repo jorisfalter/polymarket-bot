@@ -1,6 +1,6 @@
 # Polymarket trades direct van Polygon lezen
 
-*2026-12-01. Status: onderzocht en getest met een meeluisterscript, **niet gebouwd**. Polymarket-jobs staan uit (`polymarket_jobs_enabled=False`), per Joris: "technisch interessant, nu niet nodig".*
+*2026-12-01. Status: **gebouwd en live** als `backend/pm_chain_insider.py` (alerts only). De oude Polymarket-jobs blijven uit (`polymarket_jobs_enabled=False`).*
 
 ## Waarom
 
@@ -69,3 +69,19 @@ Script: scratchpad `pm_chain_listen.py` (draait in de container met httpx). Het 
 Conclusie: de oude detector zag ongeveer 1 op 7 trades, ook bij de grote. Met de chain zien we alles, met een gratis node, zonder fouten.
 
 Grootste inzetten van het uur: NBA-player-props en wedstrijden (Celtics/Pelicans-Kings). Vier wallets kochten samen ~$170k op "Derrick White: Rebounds O/U 1.5". Dat is wedstrijdavond in de VS. Of dat market makers of geïnformeerde gokkers zijn, is niet onderzocht.
+
+
+## Backtest van de regel op bekende gevallen (2026-12-01)
+
+Regel: BUY ≥$5k binnen 6u (of longshot ≤5c, ≥5.000 shares, ≥$50) op één uitkomst, wallet ≤7 dagen oud, ≤5 markten, geschiedenis niet afgekapt. Data: Data API v2 `trades?condition_id=` en `activity?user=`. "Nieuws" = eerste YES-trade ≥95c.
+
+| Markt | Kopers ≥ drempel in 72u vóór nieuws | Gevlagd | Wie |
+|---|---|---|---|
+| Maduro out by Jan 31, 2026 (nieuws 3/1 09:23 UTC) | 26 | 3 | **`0x31a56e9e…`** (de bekende, 5,8d, 4 Venezuela-markten, gem. 7c, $31k) **33u vooraf**; `0x6baf05d1…` (0d, $10k @ 11c, 5,7u vooraf); `0xa72db174…` (0d, $5,8k @ 7c, 11,7u vooraf) |
+| US strikes Iran by Mar 31, 2026 (nieuws 28/2 06:37 UTC) | 21 | 1 | `0xb2cdc1b9…` (0,5d, 2 markten, $6,8k @ 74c, 0,7u vooraf) |
+
+- Met "≤3 markten" (zoals op Hyperliquid) zou `0x31a5` gemist zijn, daarom ≤5.
+- De zes verse "Iran by Feb 28"-wallets uit het nieuws zaten in een andere markt; niet apart getest.
+- **Paris-weer (april):** de "insider"-wallets kochten in hun eerste week longshots in 43 weermarkten (Busan, Londen, Madrid, …). Dat is een strooistrategie, geen voorkennis; de regel vlagt ze terecht niet.
+- **KPMG-wallets:** terugkerende wallets met kleine inzetten op earnings-markten; past niet in "verse wallet". Dat patroon zat in `sharp_follow.py` (paper), dat nu uit staat met de andere Polymarket-jobs.
+- Ruis: in het meeluister-uur waren er 6 niet-sport-kandidaten boven de drempel, geen enkele vers.

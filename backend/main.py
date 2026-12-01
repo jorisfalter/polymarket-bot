@@ -596,8 +596,16 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(hl_insider.check_outcomes_and_health, 'interval', minutes=30,
                       id='hl_insider_outcomes_job', max_instances=1, coalesce=True)
 
+    # Polymarket insider detector straight from Polygon (alerts only), independent of the
+    # old Polymarket jobs (polymarket_jobs_enabled). docs/research/polymarket-onchain-fills.md
+    from . import pm_chain_insider
+    pm_insider_task = asyncio.create_task(pm_chain_insider.run_forever())
+    scheduler.add_job(pm_chain_insider.check_outcomes_and_health, 'interval', minutes=30,
+                      id='pm_insider_outcomes_job', max_instances=1, coalesce=True)
+
     yield
     hl_insider_task.cancel()
+    pm_insider_task.cancel()
 
     # Shutdown
     scheduler.shutdown()
@@ -1597,6 +1605,12 @@ async def earnings_gap_check(notify: bool = True):
 @app.get("/api/hl-insider/status")
 async def hl_insider_status():
     from .hl_insider import get_status
+    return await asyncio.to_thread(get_status)
+
+
+@app.get("/api/pm-insider/status")
+async def pm_insider_status():
+    from .pm_chain_insider import get_status
     return await asyncio.to_thread(get_status)
 
 

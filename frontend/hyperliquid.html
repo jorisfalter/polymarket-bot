@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HL Insiders | AI Trading</title>
+    <title>Insiders | AI Trading</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -42,7 +42,7 @@
                     <span class="logo-icon">₿</span>
                     <span class="logo-text">CRYPTO<span class="logo-highlight">BOARD</span></span>
                 </div>
-                <span class="tagline">Hyperliquid insider-detector — alerts only</span>
+                <span class="tagline">Insider-detectors Hyperliquid + Polymarket — alerts only</span>
             </div>
             <div class="header-right">
                 <nav class="main-nav">
@@ -72,6 +72,12 @@
             <div class="panel">
                 <h3>🚩 Gevlagde wallets <span class="sub">— nieuwste eerst; "nu" komt live uit Hyperliquid</span></h3>
                 <div class="tbl-wrap" id="flags"><div class="empty">Laden…</div></div>
+            </div>
+
+            <div class="panel">
+                <h3>🎯 Polymarket (Polygon) <span class="sub">— verse wallet (≤7d, ≤5 markten) zet ≥$5k of een longshot op één uitkomst; sport en korte crypto-markten genegeerd</span></h3>
+                <div class="small" id="pm-feed" style="margin-bottom:10px"></div>
+                <div class="tbl-wrap" id="pm-flags"><div class="empty">Laden…</div></div>
             </div>
 
             <div class="panel">
@@ -175,7 +181,31 @@ async function load() {
             <td colspan="3" class="small">${esc(r.reason)}</td><td class="num"><span class="${r.pnl_usd >= 0 ? 'pos' : 'neg'}">${usd(r.pnl_usd)}</span></td></tr>`).join('')}
         </tbody></table>`;
 }
+async function loadPm() {
+    const el = document.getElementById('pm-flags');
+    let st;
+    try { st = await fetch('/api/pm-insider/status').then(r => r.json()); } catch (e) { el.innerHTML = '<div class="empty">Niet beschikbaar.</div>'; return; }
+    const f = st.feed || {};
+    document.getElementById('pm-feed').innerHTML = `Feed: ${(f.fills_since_start ?? 0).toLocaleString('nl-BE')} fills sinds herstart · laatste fill ${f.seconds_since_last_fill ?? '?'}s geleden · ` +
+        `${f.candidates_since_start ?? 0} kandidaten, ${f.flags_since_start ?? 0} vlaggen · afgerekend ${st.won}/${st.resolved} gewonnen`;
+    const outs = {}; (st.outcomes || []).forEach(o => outs[o.flag_ts + '|' + o.kind] = o);
+    const flags = st.flags || [];
+    if (!flags.length) { el.innerHTML = '<div class="empty">Nog geen vlaggen.</div>'; return; }
+    const cell = o => o ? `${(o.px * 100).toFixed(0)}c ${pct(o.move_pct)}` : '<span class="muted">wacht</span>';
+    el.innerHTML = `<table class="tbl"><thead><tr><th>Wanneer</th><th>Markt → uitkomst</th><th>Wallet</th><th class="num">Inzet</th><th class="num">Gem. prijs</th>
+        <th class="num">24u</th><th class="num">72u</th><th>Afgerekend</th></tr></thead><tbody>
+        ${flags.map(r => { const res = outs[r.ts + '|resolved']; return `<tr>
+            <td class="mono">${when(r.ts)}</td>
+            <td><a href="https://polymarket.com/event/${encodeURIComponent(r.event_slug || '')}" target="_blank" rel="noopener">${esc(r.question)}</a> → <b>${esc(r.outcome)}</b>${r.longshot ? ' <span class="tag">longshot</span>' : ''}</td>
+            <td><a class="mono" href="https://polymarket.com/profile/${esc(r.user)}" target="_blank" rel="noopener">${esc(short(r.user))}</a><br><span class="muted">${r.wallet_age_days}d oud · ${(r.markets || []).length} markt(en)</span></td>
+            <td class="num">${usd(r.usd)}<br><span class="muted">→ ${usd(r.shares)} bij gelijk</span></td>
+            <td class="num">${r.avg_px != null ? (r.avg_px * 100).toFixed(1) + 'c' : '–'}</td>
+            <td class="num">${cell(outs[r.ts + '|24h'])}</td><td class="num">${cell(outs[r.ts + '|72h'])}</td>
+            <td>${res ? (res.px >= 0.99 ? '✅ gewonnen' : '❌ verloren') : '<span class="muted">open</span>'}</td></tr>`; }).join('')}
+        </tbody></table>`;
+}
 load();
+loadPm();
 </script>
 </body>
 </html>
