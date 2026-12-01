@@ -54,4 +54,18 @@ topic0 = 0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee
 
 Script: scratchpad `pm_chain_listen.py` (draait in de container met httpx). Het luistert één uur en neemt elke 5 minuten een sample van 500 trades uit de Data API, zoals de oude detector deed. Resultaten: zie hieronder.
 
-<!-- RESULTATEN -->
+### Resultaat 2026-12-01, 03:00-04:20 UTC (80 min, 0 fouten)
+
+| | |
+|---|---|
+| Fills op de chain | **68.262** (~850/min), in 40.074 transacties |
+| Volume (USDC-kant, maker-fills) | ~$2,0M. Dit is een ondergrens: de dubbel-tel-filter laat de taker-kant weg, en mint/merge-matches zijn niet apart geteld. |
+| Unieke wallets | 7.959 |
+| Mediaan fill | $3,25. Builder-code (app) bij 6,6%. |
+| Per contract | e111 81% · e222 11% · e333 9% |
+| Data API: 500 laatste trades | beslaan maar **~39 seconden** |
+| Wat de oude aanpak zag (1 sample per 5 min) | **14%** van alle transacties · 11% van die ≥$1k (n=246) · 29% van die ≥$10k (n=28) |
+
+Conclusie: de oude detector zag ongeveer 1 op 7 trades, ook bij de grote. Met de chain zien we alles, met een gratis node, zonder fouten.
+
+Grootste inzetten van het uur: NBA-player-props en wedstrijden (Celtics/Pelicans-Kings). Vier wallets kochten samen ~$170k op "Derrick White: Rebounds O/U 1.5". Dat is wedstrijdavond in de VS. Of dat market makers of geïnformeerde gokkers zijn, is niet onderzocht.
