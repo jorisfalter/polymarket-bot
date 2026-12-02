@@ -1,0 +1,37 @@
+# Insider-vlaggen: wat ging er mis en wat leren we (logboek)
+
+Joris 2026-12-02: "leren we nog iets van die openingen en sluitingen, met name de failures,
+documenteren we die?" Dit is dat logboek. Per les: het geval, wat het leert, en wat er in de code
+veranderd is. De ruwe data staat in `data/hl_insider.jsonl` en `data/pm_insider.jsonl`
+(FLAG / FOLLOW / OUTCOME). Elke vrijdag zet het weekoverzicht op Telegram de cijfers
+(`hl_insider.weekly_lines()` + `pm_chain_insider.weekly_summary()`).
+
+## Stand Hyperliquid, 30/11 – 2/12 (22 vlaggen)
+
+- Na 24u de goede kant op: **4 van 11**, gemiddeld ≈ −3%. De grootste: ANT-short −13,6%,
+  XTEN-long −17%.
+- Gesloten met bekend resultaat: 4, waarvan 3 verlies (SNDK −$17,4k, BE −$9,1k, BE −$5,8k),
+  1 winst (SNXX +$590).
+- 12 van de 22 wallets kregen hun geld van dezelfde dienst `0x6b9e…` (583 ontvangers, een
+  exchange of app). Nog 4 via `0xf70d…`.
+- Tot nu toe **geen enkele vlag die op voorkennis lijkt.**
+
+## Lessen
+
+| Datum | Geval | Les | Gedaan |
+|---|---|---|---|
+| 1/12 | ADA $262k long, XTEN | Crypto op de hoofdbeurs: één speler verandert de prijs niet (ADA), en voorkennis is er zeldzaam. | Geen Telegram voor main-dex-crypto. |
+| 1/12 | SNDK short + SNXX long, zelfde wallet | Een **spread** (short het ene, long een verwant aandeel) is geen insider-gok. Samen −$16,8k. | Nog niets; hedge-herkenning staat als voorstel open. |
+| 1/12, 2/12 | BE long $142k en $93k | **Kleine storting ($12-16k) met 8-10x hefboom** = gokker. Binnen 30-75 minuten alles kwijt. Een insider zet geen hele inzet in om op een spike te springen. | Voorstel: Telegram pas vanaf een storting van ≥$50k (nog niet beslist). |
+| 2/12 | EUR short $1,3M, JPY, Brent | **Macro-markten** (FX, indexen, rentes, grondstoffen) zijn te groot om te beïnvloeden en er is geen bedrijfsgeheim. | Geen Telegram voor `MACRO` in `hl_insider.py`. |
+| 30/11 | ANT short $30M | Grote, vroege inzet maar 24u later −13,6% (account van $6M naar $2,3M). Ook een walvis met een verhaal kan gewoon fout zitten. | Blijft gevolgd (liquidatie op $122,8). |
+| 1/12 | Polymarket: Roma, Glucksmann 2027, Clarity Act $27, Elon-tweets | Sport, verre longshots, loterijtickets en kleine bedragen zijn ruis. | Uitsluitingen + PM live-Telegram uit; alleen vrijdag-overzicht. |
+
+## Echt-geld-trades
+
+| Datum | Trade | Resultaat | Les |
+|---|---|---|---|
+| 30/11 | Volg-trade xyz:MU short $5, 5x | open | De gevolgde wallet zit −$0,9k tot −$2,4k; geen voorkennis zichtbaar tot nu toe. |
+| 2/12 | Listing-fade TRB short $11 + BTC long | open (sluit 3/12 05:02 UTC) | Geen pomp vóór de instap. De backtest zegt dat zulke listings nog steeds licht positief zijn (n=7, zie `listing-pump-fade.md`). Slippage 0,035% (backtest neemt 0,25% aan). |
+
+Nieuwe lessen hier bijschrijven als een vlag of trade afloopt, met wat er in de code veranderde.

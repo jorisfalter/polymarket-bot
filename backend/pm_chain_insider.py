@@ -435,6 +435,13 @@ async def weekly_summary():
         msg += "\n<b>Verse wallets (grootste)</b>\n" + "\n".join(fl) + "\n"
     if cl:
         msg += "\n<b>Geconcentreerd (hoogste ratio)</b>\n" + "\n".join(cl) + "\n"
+    try:
+        from .hl_insider import weekly_lines
+        hl = weekly_lines()
+        if hl:
+            msg += "\n<b>Hyperliquid-vlaggen deze week</b>\n" + "\n".join(hl) + "\n"
+    except Exception as e:
+        logger.warning(f"pm_insider: hl weekly lines failed: {e}")
     msg += "\n<i>Live-meldingen staan uit; details op /hyperliquid.</i>"
     try:
         from .integrations import send_telegram

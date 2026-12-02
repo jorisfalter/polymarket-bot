@@ -529,6 +529,34 @@ async def check_outcomes_and_health():
                      "pattern": r.get("pattern", "deposit_then_bet")})
 
 
+def weekly_lines() -> List[str]:
+    """Lessons block for the Friday summary: did the flags go the right way, who lost it all,
+    which funders keep showing up (Joris 2/12: "leren we iets van de failures?")."""
+    j = _read()
+    since = (time.time() - 7 * 86400) * 1000
+    flags = [r for r in j if r.get("event") == "FLAG" and r.get("t_ms", 0) >= since]
+    if not flags:
+        return []
+    ts = {r["ts"] for r in flags}
+    o24 = [r["move_in_flag_direction_pct"] for r in j if r.get("event") == "OUTCOME" and r["flag_ts"] in ts and r["horizon_h"] == 24]
+    closed = [r for r in j if r.get("event") == "FOLLOW" and r["kind"] == "closed" and r["flag_ts"] in ts]
+    funders: Dict[str, int] = defaultdict(int)
+    for r in flags:
+        a = (r.get("funder") or {}).get("address")
+        if a:
+            funders[a[:6]] += 1
+    top = sorted(funders.items(), key=lambda x: -x[1])[:2]
+    lines = [f"{len(flags)} vlaggen ({sum(1 for r in flags if _telegram_worthy(r['coin']))} Telegram-waardig)"]
+    if o24:
+        lines.append(f"Na 24u de goede kant op: {sum(1 for v in o24 if v > 0)}/{len(o24)}, gem. {sum(o24) / len(o24):+.1f}%")
+    if closed:
+        lines.append(f"Gesloten: {len(closed)}, waarvan {sum(1 for r in closed if (r.get('realized_pnl') or 0) < 0)} met verlies "
+                     f"(totaal ${sum(r.get('realized_pnl') or 0 for r in closed):+,.0f})")
+    if top:
+        lines.append("Meeste geld via: " + ", ".join(f"{a}… ({n}x)" for a, n in top))
+    return lines
+
+
 def get_status() -> Dict:
     j = _read()
     flags = [r for r in j if r.get("event") == "FLAG"]
