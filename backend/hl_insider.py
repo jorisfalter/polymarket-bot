@@ -581,3 +581,36 @@ def get_status() -> Dict:
             "by_pattern": {p: {"24h": summ(24, p), "72h": summ(72, p)} for p in ("deposit_then_bet", "rolling_winnings")},
             "flags": flags[-30:][::-1], "outcomes": outs[-30:][::-1],
             "follows": [r for r in j if r.get("event") == "FOLLOW"][-50:][::-1]}
+
+
+# --- Silent watch of interesting wallets (no Telegram) -------------------------------------
+# Joris 2026-12-02: follow the SNDK/NVDA momentum trader for a month, then report whether he
+# keeps winning (leaderboard test says past winners usually don't).
+WATCH = {"0x6a1295aefd8176fd6fcc7b3520afa6855e7f16f0": "momentum trader SNDK/NVDA/GOOGL, flagged 2/12"}
+WATCH_LOG = DATA / "hl_watch.jsonl"
+
+
+async def watch_snapshot():
+    """Daily: all-time PnL, account value and open positions (all dexes) per watched wallet."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        dexs = [None] + [d["name"] for d in await _info(c, {"type": "perpDexs"}) if d]
+        for user, note in WATCH.items():
+            try:
+                pf = dict(await _info(c, {"type": "portfolio", "user": user}))["allTime"]
+                pos, acct = [], 0.0
+                for d in dexs:
+                    st = await _info(c, {"type": "clearinghouseState", "user": user, **({"dex": d} if d else {})})
+                    acct += float(st["marginSummary"]["accountValue"])
+                    pos += [{"coin": p["position"]["coin"], "szi": p["position"]["szi"],
+                             "value": p["position"]["positionValue"], "upnl": p["position"]["unrealizedPnl"]}
+                            for p in st["assetPositions"]]
+                    await asyncio.sleep(0.3)
+                spot = await _info(c, {"type": "spotClearinghouseState", "user": user})
+                acct += sum(float(b["total"]) for b in spot.get("balances", []) if b["coin"] in ("USDC", "USDH", "USDT0"))
+                rec = {"ts": _now_iso(), "user": user, "note": note,
+                       "pnl_all_time": float(pf["pnlHistory"][-1][1]) if pf["pnlHistory"] else None,
+                       "volume": float(pf.get("vlm") or 0), "account_value": round(acct, 2), "positions": pos}
+                with WATCH_LOG.open("a") as f:
+                    f.write(json.dumps(rec) + "\n")
+            except Exception as e:
+                logger.warning(f"hl_insider: watch snapshot {user[:10]} failed: {e}")
