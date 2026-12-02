@@ -234,10 +234,23 @@ def _funder_line(f: Optional[Dict]) -> str:
             f"handelde vooral {_esc(', '.join(f.get('top_coins') or ['niets']))}; nu: {_esc(pos)}\n")
 
 
+# Macro markets (FX, indexes, rates, commodities, sector/country ETFs, crypto aggregates): far too
+# big for one player and no company-specific secret to know. Journal + page only, no Telegram.
+# Joris 2026-12-02 on two xyz:EUR alerts: "lijkt me niet echt manipuleerbaar".
+MACRO = {"JPY", "EUR", "GBP", "XYZ100", "SP500", "KR200", "JP225", "NIFTY", "EWY", "EWJ", "EWZ", "EWT",
+         "SMH", "SOXL", "SOXS", "TQQQ", "MAGS", "XLE", "XBI", "TLT", "KORU", "IGV", "GDX", "URNM",
+         "10Y", "30Y", "2Y", "TOTAL2", "OTHERS", "BTCD", "BVIV", "GOLD", "SILVER", "CL", "BRENTOIL",
+         "COPPER", "NATGAS", "PLATINUM", "PALLADIUM", "HO"}
+
+
+def _telegram_worthy(coin: str) -> bool:
+    return ":" in coin and coin.split(":", 1)[1] not in MACRO
+
+
 async def _alert(rec: Dict):
     # Main-dex crypto (ADA, XTEN, ...): journal + page only. Joris 2026-12-01: real inside
     # information on crypto is very rare; the HIP-3 stock/index/pre-IPO markets are the point.
-    if ":" not in rec["coin"]:
+    if not _telegram_worthy(rec["coin"]):
         return
     today = rec["ts"][:10]
     if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
@@ -435,7 +448,7 @@ async def _follow_up(c: httpx.AsyncClient, j: List[Dict]):
     (the ANT short went from $5M to $10M within an hour of the flag)."""
     cutoff = (time.time() - FOLLOW_DAYS * 86400) * 1000
     for f in [r for r in j if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
-              and r["t_ms"] > cutoff and ":" in r["coin"]]:  # main-dex crypto: no Telegram (see _alert)
+              and r["t_ms"] > cutoff and _telegram_worthy(r["coin"])]:  # main-dex crypto: no Telegram (see _alert)
         fol = [r for r in j if r.get("event") == "FOLLOW" and r["flag_ts"] == f["ts"]]
         if any(r["kind"] == "closed" for r in fol):
             continue
