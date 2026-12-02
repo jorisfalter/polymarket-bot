@@ -94,3 +94,22 @@ REQ −3.3%. TODO: count coins from one notice as one episode.
 same rules as the backtest, $100 notional, journal `data/listing_fade.jsonl`. Promotion
 criteria are the same spirit as the other lanes: n≥20-30 live paper episodes with a mean
 near the backtest, and only on Joris' explicit request.
+
+## Does the pump before entry matter? (2026-12-02)
+Trigger: TRB/SUSHI (Upbit) and MON (Binance) on 2/12 barely moved before entry (−1%, +1.5%, −6%),
+while the first backtest had 20/21 pumping. Question: skip listings without a pump?
+Data: Upbit spot listings in the cryptolisting.ws feed (Apr 2025 →), same rules (short at the
+first full candle after the notice, long BTC, 24h, 20% stop, 0.25% cost). Upbit's own notice API
+returns 429 (Cloudflare rate limit) from the VPS since ~1/12; the feed still caught TRB within 2 min.
+
+| pump notice → entry | n | mean | median | won |
+|---|---|---|---|---|
+| all | 21 | +5.6% | +6.6% | 17/21 |
+| < 5% | 7 | +3.3% | +2.3% | 6/7 |
+| ≥ 5% | 14 | +6.8% | +8.7% | 11/14 |
+| coin on HL ≥ 180 days | 18 | +5.4% | +6.2% | 14/18 |
+
+Bigger pump → bigger fade, but listings without a pump still made money on average (n=7, not
+significant). Old coins (TRB-like) work too. **No filter added**: too little data, and skipping
+the small-pump half would throw away positive trades. Re-check when n ≥ 40. Script: scratchpad
+`fade_pump.py`.
