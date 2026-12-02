@@ -584,14 +584,17 @@ def get_status() -> Dict:
 
 
 # --- Silent watch of interesting wallets (no Telegram) -------------------------------------
-# Joris 2026-12-02: follow the SNDK/NVDA momentum trader for a month, then report whether he
-# keeps winning (leaderboard test says past winners usually don't).
+# Joris 2026-12-02: follow the SNDK/NVDA momentum trader for a week (first "a month", then "een week
+# is voldoende"), then ping him on Telegram with whether he kept winning.
 WATCH = {"0x6a1295aefd8176fd6fcc7b3520afa6855e7f16f0": "momentum trader SNDK/NVDA/GOOGL, flagged 2/12"}
 WATCH_LOG = DATA / "hl_watch.jsonl"
+WATCH_UNTIL = "2026-12-09"   # last snapshot date; watch_report() runs 2026-12-09 09:00 UTC
 
 
 async def watch_snapshot():
     """Daily: all-time PnL, account value and open positions (all dexes) per watched wallet."""
+    if _now_iso()[:10] > WATCH_UNTIL:
+        return
     async with httpx.AsyncClient(timeout=20) as c:
         dexs = [None] + [d["name"] for d in await _info(c, {"type": "perpDexs"}) if d]
         for user, note in WATCH.items():
@@ -614,3 +617,31 @@ async def watch_snapshot():
                     f.write(json.dumps(rec) + "\n")
             except Exception as e:
                 logger.warning(f"hl_insider: watch snapshot {user[:10]} failed: {e}")
+
+
+async def watch_report():
+    """One-off Telegram ping to Joris: first vs latest snapshot per watched wallet."""
+    await watch_snapshot()
+    try:
+        rows = [json.loads(l) for l in WATCH_LOG.read_text().splitlines() if l.strip()]
+    except FileNotFoundError:
+        rows = []
+    from .integrations import send_telegram, _esc
+    lines = ["⏰ <b>Herinnering: een week stil gevolgd op Hyperliquid</b>"]
+    for user, note in WATCH.items():
+        rs = [r for r in rows if r["user"] == user and r.get("account_value")]
+        if not rs:
+            lines.append(f"{_esc(note)}: geen data")
+            continue
+        a, b = rs[0], rs[-1]
+        dp = (b["pnl_all_time"] or 0) - (a["pnl_all_time"] or 0)
+        pos = ", ".join(f"{p['coin']} {p['szi']} (uPnL {float(p['upnl']):+,.0f})" for p in b["positions"]) or "geen"
+        lines.append(f"<b>{_esc(note)}</b>\n"
+                     f"Winst sinds start: {a['pnl_all_time']:+,.0f} → {b['pnl_all_time']:+,.0f} "
+                     f"(<b>{dp:+,.0f}</b> deze week)\n"
+                     f"Saldo ${a['account_value']:,.0f} → ${b['account_value']:,.0f}, "
+                     f"volume +${(b['volume'] - a['volume']) / 1e6:,.1f}M\n"
+                     f"Nu open: {_esc(pos)}\n"
+                     f"<a href=\"https://hypurrscan.io/address/{user}\">wallet</a>")
+    lines.append("<i>Vraag Claude om de analyse: blijft hij winnen of valt hij terug?</i>")
+    await send_telegram("\n\n".join(lines), disable_web_page_preview=True)

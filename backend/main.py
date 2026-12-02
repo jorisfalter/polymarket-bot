@@ -7,7 +7,7 @@ that may indicate insider information.
 Run with: uvicorn backend.main:app --reload
 """
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 from contextlib import asynccontextmanager
@@ -610,6 +610,10 @@ async def lifespan(app: FastAPI):
     from . import hl_insider as _hli
     scheduler.add_job(_hli.watch_snapshot, 'cron', hour=23, minute=50,
                       id='hl_watch_job', max_instances=1, coalesce=True)
+    if datetime.now(timezone.utc) < datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc):
+        scheduler.add_job(_hli.watch_report, 'date',
+                          run_date=datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc),
+                          id='hl_watch_report', misfire_grace_time=6 * 3600)
 
     yield
     hl_insider_task.cancel()
