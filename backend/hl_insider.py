@@ -52,7 +52,7 @@ BIG_TRADES = DATA / "hl_big_trades.jsonl"
 BIG_USD = 1_000_000            # one taker order (fills grouped by tx hash) this large is logged
 BIG_USD_MAJOR = 5_000_000      # BTC/ETH/... have far more $1M orders; higher bar there
 BIG_FLUSH_S = 5
-MAX_ALERTS_PER_DAY = 5         # beyond this: journal only (no Telegram spam)
+MAX_ALERTS_PER_DAY = 15        # safety net against a bug flooding Telegram; real volume is ~2-3/day (Joris 2/12)
 SERVICE_MIN_DESTS = 50         # funder that sent to this many wallets = exchange/app, not a person
 
 _state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 0, "last_stale_alert": 0.0}
