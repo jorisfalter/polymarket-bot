@@ -253,8 +253,10 @@ async def _alert(rec: Dict):
     if not _telegram_worthy(rec["coin"]):
         return
     today = rec["ts"][:10]
+    # count only flags that could have gone out: crypto/macro flags used to eat the cap
+    # (2/12: 8 unsent EUR/JPY/ADA/... flags blocked the SNDK $537k alert)
     if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
-           and r["ts"][:10] == today) > MAX_ALERTS_PER_DAY:
+           and r["ts"][:10] == today and _telegram_worthy(r["coin"])) > MAX_ALERTS_PER_DAY:
         return
     try:
         from .integrations import send_telegram, _esc
@@ -270,6 +272,7 @@ async def _alert(rec: Dict):
                f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
                f"<i>Alleen detectie; uitkomst na 24u/72u volgt in het dashboard.</i>")
         await send_telegram(msg, disable_web_page_preview=True)
+        _append({"event": "SENT", "ts": _now_iso(), "flag_ts": rec["ts"]})
     except Exception as e:
         logger.warning(f"hl_insider: telegram failed: {e}")
 
@@ -439,6 +442,7 @@ async def run_forever():
 
 
 FOLLOW_DAYS = 7
+SENT_TRACKING_FROM_MS = 1796230000000  # 2026-12-02 ~16:47 UTC
 GROW_FACTOR = 2.0
 
 
@@ -447,8 +451,13 @@ async def _follow_up(c: httpx.AsyncClient, j: List[Dict]):
     is closed, with the realized result. Joris 2026-11-30: "ik wil dit soort info niet missen"
     (the ANT short went from $5M to $10M within an hour of the flag)."""
     cutoff = (time.time() - FOLLOW_DAYS * 86400) * 1000
+    sent = {r["flag_ts"] for r in j if r.get("event") == "SENT"}
     for f in [r for r in j if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
               and r["t_ms"] > cutoff and _telegram_worthy(r["coin"])]:  # main-dex crypto: no Telegram (see _alert)
+        # only wallets whose flag actually reached Telegram (2/12: a "closed" message came for an
+        # SNDK flag that the daily cap had held back); flags before this change keep the old rule
+        if f["t_ms"] > SENT_TRACKING_FROM_MS and f["ts"] not in sent:
+            continue
         fol = [r for r in j if r.get("event") == "FOLLOW" and r["flag_ts"] == f["ts"]]
         if any(r["kind"] == "closed" for r in fol):
             continue
