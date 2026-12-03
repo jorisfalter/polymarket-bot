@@ -42,7 +42,16 @@ ACCOUNTS = {
     # commodities (Joris 3/12: oil, gold, silver are tradable on HL xyz at 20-25x)
     "OPECSecretariat": "OPEC", "JavierBlas": "Bloomberg commodities columnist",
     "Amena__Bakr": "OPEC+ reporter (Kpler)", "EIAgov": "US energy statistics (EIA)",
+    # cryptography authorities/experts (Joris 3/12: "nieuws van de NSA of andere instanties ... gelijk horen")
+    "NIST": "NIST (post-quantum standards)", "BSI_Bund": "German cyber agency BSI",
+    "matthew_d_green": "cryptographer (Johns Hopkins)", "adam3us": "Blockstream CEO (Bitcoin)",
 }
+# cryptography story: lower Telegram bar for tracked accounts, plus a search for viral tweets by anyone
+CRYPTO_RE = re.compile(r"quantum|ecdsa|secp256k1|elliptic|\becc\b|\brsa\b|cryptograph|encryption|schnorr|satoshi", re.I)
+CRYPTO_ALERT = 5
+VIRAL_Q = ('(quantum OR ECDSA OR secp256k1 OR "post-quantum" OR cryptography OR "elliptic curve" OR RSA) '
+           '(bitcoin OR crypto OR NSA OR broken OR cracked OR encryption) min_faves:3000')
+VIRAL_EVERY = 900   # s; window of 3 h, tweets reported once
 
 PROMPT = """You screen tweets for a trader who trades crypto (BTC, ETH, SOL, alts), US stocks,
 commodities (oil WTI/Brent, gold, silver, copper, natgas) and Polymarket event markets, often within minutes of news. Context today: on 2026-12-03 the NSA advised an
@@ -171,6 +180,44 @@ async def _credit_watch(st: Dict, err: Optional[str] = None):
     st["credit_level"] = level
 
 
+async def _viral(st: Dict):
+    """Prominent tweets on the cryptography story by ANY account (>=3000 likes, last 3 h)."""
+    import asyncio
+    since = int(time.time()) - 3 * 3600
+
+    def get():
+        time.sleep(6)  # free-tier rate limit after the account queries
+        r = httpx.get(API, params={"query": f"{VIRAL_Q} since_time:{since}", "queryType": "Latest"},
+                      headers={"X-API-Key": _key()}, timeout=20)
+        r.raise_for_status()
+        return r.json().get("tweets", [])
+    tweets = await asyncio.to_thread(get)
+    seen = set(st.get("viral_seen", []))
+    first = "viral_seen" not in st
+    new = [t for t in tweets if t["id"] not in seen and not t.get("isRetweet")]
+    st["viral_seen"] = (list(seen) + [t["id"] for t in tweets])[-1000:]
+    if first or not new:
+        return
+    verdict = {}
+    for i in range(0, len(new), 8):
+        verdict.update(await _judge(new[i:i + 8]))
+    from .integrations import send_telegram
+    with LOG.open("a") as f:
+        for t in new:
+            v = verdict.get(str(t["id"]), {})
+            score = int(v.get("score", 0) or 0)
+            f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "id": t["id"], "user": t["author"]["userName"],
+                                "created": t["createdAt"], "text": t["text"], "url": t.get("url"), "likes": t.get("likeCount"),
+                                "score": score, "viral": True, "why": v.get("why")}) + "\n")
+            if score >= TRIGGER_SCORE:
+                with TRIGGERS.open("a") as g:
+                    g.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "source": "x", "pattern": "viral",
+                                        "text": f"VIRAL TWEET @{t['author']['userName']} (score {score}): {t['text'][:500]}"}) + "\n")
+                await send_telegram(f"🔥 <b>Viraal</b> @{_esc(t['author']['userName'])} · {t.get('likeCount', 0):,} likes · "
+                                    f"score <b>{score}/10</b>\n{_esc(t['text'][:600])}\n<i>{_esc(v.get('why') or '')}</i>\n"
+                                    f"<a href=\"{t.get('url')}\">tweet</a>", disable_web_page_preview=True)
+
+
 async def run_cycle():
     if not _key():
         return
@@ -186,6 +233,12 @@ async def run_cycle():
         STATE.write_text(json.dumps(st))
         return
     await _credit_watch(st)
+    if now - st.get("viral_checked", 0) >= VIRAL_EVERY:
+        st["viral_checked"] = now
+        try:
+            await _viral(st)
+        except Exception as e:
+            logger.warning(f"x_monitor: viral search failed: {e}")
     seen = set(st.get("seen", []))
     new = [t for t in tweets if t["id"] not in seen and not t.get("isRetweet")]
     st["since"] = now
@@ -213,7 +266,7 @@ async def run_cycle():
                 with TRIGGERS.open("a") as g:
                     g.write(json.dumps({"ts": rec["ts"], "source": "x", "pattern": "tweet",
                                         "text": f"TWEET @{rec['user']} (score {score}): {t['text'][:500]}"}) + "\n")
-            if score >= ALERT_SCORE:
+            if score >= (CRYPTO_ALERT if CRYPTO_RE.search(t["text"]) else ALERT_SCORE):
                 arrow = {"down": "📉", "up": "📈", "mixed": "↕️"}.get(v.get("direction"), "")
                 msg = (f"🐦 <b>@{_esc(rec['user'])}</b> ({_esc(ACCOUNTS.get(rec['user'], ''))}) · score <b>{score}/10</b> "
                        f"{arrow} {_esc(', '.join(v.get('assets') or []))}\n"

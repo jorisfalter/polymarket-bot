@@ -27,6 +27,31 @@ STRONG = ("broken", "cracked", "break", "factored", "disclos", "details", "paper
           "developers", "satoshi", "stolen", "hack", "exploit", "patch", "upgrade", "confirm", "deny",
           "denies", "clarif", "statement", "not broken", "safe")
 
+# official bodies: a post-quantum headline naming one of these goes to Telegram at once (Joris 3/12)
+AGENCY = re.compile(r"\bNSA\b|\bCISA\b|\bNIST\b|GCHQ|\bNCSC\b|\bBSI\b|ANSSI|ENISA|White House|\bSEC\b|"
+                    r"Federal Reserve|Treasury|Europol|\bFBI\b|Department of|ministry|government|regulator", re.I)
+
+# rehashes ("NSA urges ...") are ~30/day; only send the agency's own page or a headline with a new action
+ACTION = re.compile(r"clarif|den(y|ies|ied)|confirm|statement|directive|order|emergency|updat|second|retract|"
+                    r"walks? back|new guidance|deadline|ban|mandat|warns? again|reverses?", re.I)
+
+
+def _agency_alert(h: str, st: dict) -> bool:
+    m = AGENCY.search(h)
+    if not m:
+        return False
+    official = bool(re.search(r"\(\.gov\)|- (National Security Agency|NIST|CISA|The White House|SEC\.gov)", h))
+    if not official and not ACTION.search(h):
+        return False
+    last = st.setdefault("agency_sent", {})
+    k = m.group(0).upper()
+    if official:
+        return True
+    if time.time() - last.get(k, 0) < 3 * 3600:   # press: one per agency per 3 h; official pages always
+        return False
+    last[k] = time.time()
+    return True
+
 
 def main():
     st = json.loads(STATE.read_text()) if STATE.exists() else {"hn_seen": [], "trig_offset": None, "runs": {}}
@@ -87,6 +112,7 @@ def main():
         t = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15
                                    ).read().decode("utf-8", "replace")
         seen = st.setdefault("news_seen", [])
+        sent_now = 0
         first_news = not st.get("news_init")
         st["news_init"] = True
         for h in re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", t):
@@ -95,7 +121,13 @@ def main():
             if "google news" in key or key in seen:
                 continue
             seen.append(key)
-            if not first_news and any(w in key for w in STRONG):
+            if not first_news and sent_now < 4 and _agency_alert(h, st):
+                import subprocess
+                sent_now += 1
+                subprocess.run(["python3", "scripts/send_telegram.py",
+                                "🏛️ <b>Instantie, cryptografie-verhaal</b>: " + html.escape(h)], timeout=30)
+                out.append("NEWS (official body, post-quantum story): " + h)
+            elif not first_news and any(w in key for w in STRONG):
                 out.append("NEWS (post-quantum story): " + h)
         st["news_seen"] = seen[-500:]
     except Exception:
