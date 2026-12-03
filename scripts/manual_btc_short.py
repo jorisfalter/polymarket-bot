@@ -1,6 +1,6 @@
 """Manual BTC short for Joris (approved in chat 2026-12-03). Usage inside the container:
   python - status
-  python - open <margin_usd> <stop_pct>      10x isolated short + reduce-only stop on the exchange
+  python - open <margin_usd> <stop_pct|stop_price>   10x isolated short + reduce-only stop on the exchange
   python - close
 Journal: data/manual_trades.jsonl"""
 import json, os, sys, time
@@ -48,7 +48,7 @@ def open_short(margin, stop_pct):
     st = f["response"]["data"]["statuses"][0]
     assert "filled" in st, f
     fill_px, fill_sz = float(st["filled"]["avgPx"]), float(st["filled"]["totalSz"])
-    trig = round(fill_px * (1 + stop_pct / 100))
+    trig = round(stop_pct) if stop_pct > 1000 else round(fill_px * (1 + stop_pct / 100))  # >1000 = absolute price
     s = ex.order("BTC", True, fill_sz, round(trig * 1.05),
                  {"trigger": {"triggerPx": trig, "isMarket": True, "tpsl": "sl"}}, reduce_only=True)
     ok = "resting" in s["response"]["data"]["statuses"][0]

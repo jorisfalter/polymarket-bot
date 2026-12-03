@@ -100,8 +100,15 @@ def step():
     mid = float(info.all_mids()[COIN])
     st["low"] = min(st.get("low") or mid, mid)
     cur = min((float(o["triggerPx"]) for o in stops), default=None)
-    want = st["low"] * (1 + TRAIL_PCT)
-    if st["low"] <= entry * (1 - BE_PCT):
+    # per-trade settings (3/12, 2nd attempt: the 2.5% trail got hit by a normal bounce):
+    # trail_pct, trail_after (only trail once the low is below this price), be_pct (None = no breakeven rule)
+    trail = st.get("trail_pct", TRAIL_PCT)
+    be = st.get("be_pct", BE_PCT)
+    if st.get("trail_after") and st["low"] >= st["trail_after"]:
+        STATE.write_text(json.dumps(st))
+        return
+    want = st["low"] * (1 + trail)
+    if be is not None and st["low"] <= entry * (1 - be):
         want = min(want, entry)
     want = float(round(want))
     STATE.write_text(json.dumps(st))
