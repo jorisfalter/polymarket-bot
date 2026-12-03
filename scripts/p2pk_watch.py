@@ -7,7 +7,9 @@ import json, os, subprocess, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 os.environ.setdefault("GOOGLE_APPLICATION_CREDENTIALS", "/opt/polymarket-insider/secrets/gcp.json")
-from google.cloud import bigquery
+import sys
+sys.path.insert(0, "/opt/polymarket-insider/scripts")
+import bq_guard
 
 STATE = Path("/home/app/sentinel/p2pk_state.json")
 TRIG = Path("/opt/polymarket-insider/data/sentinel_triggers.jsonl")
@@ -25,8 +27,7 @@ def _get(url):
 
 def main():
     st = json.loads(STATE.read_text()) if STATE.exists() else {"seen": []}
-    c = bigquery.Client(project="btc-onchain-516612")
-    rows = [r for r in c.query(Q).result() if r.hash not in st["seen"]]
+    rows = [r for r in bq_guard.run(Q, 'p2pk_watch') if r.hash not in st["seen"]]
     if rows:
         btc = sum(float(r.btc) for r in rows)
         # where did the coins come from and where did they go (mempool.space, free)

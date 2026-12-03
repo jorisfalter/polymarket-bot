@@ -5,7 +5,9 @@ Writes data/p2pk_history.json and sends a Telegram summary."""
 import json, os, subprocess
 from pathlib import Path
 os.environ.setdefault("GOOGLE_APPLICATION_CREDENTIALS", "/opt/polymarket-insider/secrets/gcp.json")
-from google.cloud import bigquery
+import sys
+sys.path.insert(0, "/opt/polymarket-insider/scripts")
+import bq_guard
 
 OUT = Path("/home/app/sentinel/p2pk_history.json")
 Q = """SELECT FORMAT_DATE('%Y-%m', DATE(t.block_timestamp)) m, COUNT(*) n, SUM(i.value)/1e8 btc,
@@ -20,9 +22,8 @@ WHERE t.block_timestamp_month >= DATE_TRUNC(DATE_SUB(CURRENT_DATE(), INTERVAL 31
 
 
 def main():
-    c = bigquery.Client(project="btc-onchain-516612")
-    rows = [dict(m=r.m, n=r.n, btc=float(r.btc or 0), n50=r.n50) for r in c.query(Q).result()]
-    r30 = dict(next(iter(c.query(Q30).result())).items())
+    rows = [dict(m=r.m, n=r.n, btc=float(r.btc or 0), n50=r.n50) for r in bq_guard.run(Q, 'p2pk_history')]
+    r30 = dict(next(iter(bq_guard.run(Q30, 'p2pk_history30'))).items())
     r30 = {k: float(v or 0) for k, v in r30.items()}
     OUT.write_text(json.dumps({"months": rows, "last30": r30}, indent=1))
     full = [r for r in rows if r["m"] < rows[-1]["m"]]
