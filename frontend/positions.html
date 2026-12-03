@@ -36,6 +36,16 @@
         .pos { color: var(--accent-primary); } .neg { color: var(--accent-danger); } .muted { color: var(--text-muted); }
         .warn { color: var(--accent-danger); font-weight: 600; }
         a { color: var(--accent-secondary); }
+        .chart { margin-top: 16px; position: relative; }
+        .chart svg { width: 100%; height: 240px; display: block; }
+        .chart .lbl { font-family: var(--font-mono); font-size: 10px; fill: var(--text-muted); }
+        .chart .tip { position: absolute; top: 0; pointer-events: none; font-family: var(--font-mono); font-size: 11px;
+                      background: var(--bg-tertiary); color: var(--text-primary); padding: 3px 6px; border-radius: 4px; display: none; white-space: nowrap; }
+        .chg { font-family: var(--font-mono); font-size: 13px; margin-left: 10px; }
+        .ranges { display: flex; gap: 4px; margin-top: 12px; }
+        .ranges button { font-size: 11px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--border-color);
+                         background: transparent; color: var(--text-secondary); cursor: pointer; }
+        .ranges button.on { background: var(--accent-secondary); color: #fff; border-color: var(--accent-secondary); }
     </style>
 </head>
 <body>
@@ -87,8 +97,92 @@ function card(p) {
         <div><div class="k">Margin</div><div class="x">${usd(p.margin)}</div></div>
         <div><div class="k">Funding betaald</div><div class="x ${cls(-p.funding_paid)}">${usd(p.funding_paid)}</div></div>
         <div><div class="k">Per 1% koers</div><div class="x">${usd(p.value / 100)}</div></div>
-      </div>${bar}</div>`;
+      </div>${bar}
+      <div class="ranges">${[6, 24, 72].map(h => `<button class="${h === hours ? 'on' : ''}" onclick="setHours(${h})">${h === 72 ? '3d' : h + 'u'}</button>`).join('')}</div>
+      <div class="chart" id="chart-${cid(p.coin)}" data-coin="${p.coin}">${chartSvg(p)}<div class="tip"></div></div></div>`;
 }
+
+// ---- live chart (Google-finance style): 5m closes + live mark, entry/stop lines ----
+let hours = 24;
+const candles = {};   // coin -> {t, points, open}
+const cid = c => c.replace(/[^a-zA-Z0-9]/g, '_');
+function setHours(h) { hours = h; for (const k in candles) delete candles[k]; load(); }
+
+async function fetchCandles(coin) {
+    const c = candles[coin];
+    if (c && Date.now() - c.t < 60000) return;
+    try {
+        const r = await fetch(`/api/my-positions/candles?coin=${encodeURIComponent(coin)}&hours=${hours}`, {credentials: 'same-origin'});
+        const d = await r.json();
+        candles[coin] = {t: Date.now(), points: d.points, open: d.open};
+    } catch (e) { console.error(e); }
+}
+
+function chartSvg(p) {
+    const c = candles[p.coin];
+    if (!c || !c.points.length) return '<div class="muted" style="font-size:12px">grafiek laden…</div>';
+    const pts = c.points.concat([[Date.now(), p.mark]]);
+    const W = 1000, H = 240, L = 0, R = 60, T = 10, B = 22;
+    const stop = p.stops.length ? p.stops[0].trigger : null;
+    const ys = pts.map(x => x[1]).concat([p.entry]);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    if (stop && stop < hi * 1.03 && stop > lo * 0.97) { lo = Math.min(lo, stop); hi = Math.max(hi, stop); }
+    const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+    const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+    const X = t => L + (t - t0) / (t1 - t0 || 1) * (W - L - R);
+    const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const up = p.mark >= c.open;
+    const col = up ? 'var(--accent-primary)' : 'var(--accent-danger)';
+    const line = pts.map((x, i) => `${i ? 'L' : 'M'}${X(x[0]).toFixed(1)},${Y(x[1]).toFixed(1)}`).join('');
+    const area = `${line}L${X(t1).toFixed(1)},${H - B}L${X(t0).toFixed(1)},${H - B}Z`;
+    const hline = (v, color, txt) => v >= lo && v <= hi ? `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${color}" stroke-dasharray="5 4" stroke-width="1.2"/>
+        <text class="lbl" x="${W - R + 4}" y="${Y(v) + 3}" style="fill:${color}">${txt}</text>` : '';
+    // y grid: 4 levels
+    let grid = '';
+    for (let i = 0; i <= 3; i++) {
+        const v = lo + (hi - lo) * i / 3;
+        grid += `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border-color)" stroke-width="0.6"/>
+                 <text class="lbl" x="${W - R + 4}" y="${Y(v) + 3}">${f(v, v > 1000 ? 0 : 2)}</text>`;
+    }
+    // x labels: 4 times
+    let xl = '';
+    for (let i = 0; i <= 3; i++) {
+        const t = t0 + (t1 - t0) * i / 3;
+        const d = new Date(t);
+        xl += `<text class="lbl" x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}">${hours > 24 ? d.toLocaleDateString('nl-NL', {day: 'numeric', month: 'short'}) + ' ' : ''}${d.toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</text>`;
+    }
+    const g = 'g' + cid(p.coin);
+    const chg = (p.mark / c.open - 1) * 100;
+    return `<div class="chg ${chg >= 0 ? 'pos' : 'neg'}" style="margin:0 0 4px 0">${p.coin} ${f(p.mark, p.mark > 1000 ? 1 : 3)} · ${chg >= 0 ? '+' : ''}${f(p.mark - c.open, p.mark > 1000 ? 0 : 3)} (${chg >= 0 ? '+' : ''}${f(chg, 2)}%) ${hours === 72 ? '3 dagen' : hours + ' uur'}</div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-t0="${t0}" data-t1="${t1}" data-w="${W - R}">
+        <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="0.22"/><stop offset="100%" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+        ${grid}
+        <path d="${area}" fill="url(#${g})"/>
+        <path d="${line}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        ${hline(p.entry, 'var(--text-secondary)', 'instap')}
+        ${stop ? hline(stop, 'var(--accent-danger)', 'stop') : ''}
+        <circle cx="${X(t1)}" cy="${Y(p.mark)}" r="4" fill="${col}"/>
+        ${xl}
+      </svg>`;
+}
+
+// hover tooltip: nearest point
+document.addEventListener('mousemove', e => {
+    document.querySelectorAll('.chart').forEach(ch => {
+        const svg = ch.querySelector('svg'), tip = ch.querySelector('.tip');
+        if (!svg) return;
+        const r = svg.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { tip.style.display = 'none'; return; }
+        const c = candles[ch.dataset.coin]; if (!c) return;
+        const frac = (e.clientX - r.left) / (r.width * (+svg.dataset.w) / 1000);
+        const t = +svg.dataset.t0 + frac * (+svg.dataset.t1 - +svg.dataset.t0);
+        let best = c.points[0];
+        for (const x of c.points) if (Math.abs(x[0] - t) < Math.abs(best[0] - t)) best = x;
+        tip.textContent = `${new Date(best[0]).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}  ${f(best[1], best[1] > 1000 ? 1 : 3)}`;
+        tip.style.left = Math.min(e.clientX - r.left + 10, r.width - 120) + 'px';
+        tip.style.display = 'block';
+    });
+});
 
 async function load() {
     try {
@@ -101,6 +195,7 @@ async function load() {
         document.getElementById('s-margin').textContent = usd(d.margin);
         document.getElementById('s-btc').textContent = '$' + f(d.btc, 0);
         document.getElementById('acct').textContent = d.account.slice(0, 6) + '…' + d.account.slice(-4);
+        await Promise.all(d.positions.map(p => fetchCandles(p.coin)));
         document.getElementById('cards').innerHTML = d.positions.length
             ? d.positions.sort((a, b) => b.value - a.value).map(card).join('')
             : '<div class="card muted">Geen open posities.</div>';

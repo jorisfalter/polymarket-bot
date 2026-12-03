@@ -59,3 +59,21 @@ def get_positions() -> Dict:
             "btc": float(mids.get("BTC", 0)), "positions": pos, "manual": manual}
     _cache.update(t=time.time(), data=data)
     return data
+
+
+_candles: Dict = {}
+
+
+def get_candles(coin: str, hours: int = 24) -> Dict:
+    """5-minute closes for the chart on /positions (cached 30 s per coin)."""
+    hit = _candles.get(coin)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    end = int(time.time() * 1000)
+    with httpx.Client(timeout=10) as c:
+        rows = _q(c, {"type": "candleSnapshot", "req": {"coin": coin, "interval": "5m",
+                                                         "startTime": end - hours * 3600_000, "endTime": end}})
+    data = {"coin": coin, "points": [[r["t"], float(r["c"])] for r in rows],
+            "open": float(rows[0]["o"]) if rows else None}
+    _candles[coin] = (time.time(), data)
+    return data
