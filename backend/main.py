@@ -1653,6 +1653,12 @@ async def my_positions_candles(coin: str, hours: int = 24):
     return await asyncio.to_thread(get_candles, coin, min(max(hours, 1), 72))
 
 
+@app.get("/api/my-positions/closed")
+async def my_positions_closed():
+    from .my_positions import get_closed_trades
+    return await asyncio.to_thread(get_closed_trades)
+
+
 @app.get("/positions")
 async def serve_positions():
     return FileResponse("frontend/positions.html",

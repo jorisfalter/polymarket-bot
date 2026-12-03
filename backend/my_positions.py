@@ -77,3 +77,53 @@ def get_candles(coin: str, hours: int = 24) -> Dict:
             "open": float(rows[0]["o"]) if rows else None}
     _candles[coin] = (time.time(), data)
     return data
+
+
+_closed: Dict = {"t": 0, "data": None}
+
+
+def _ms(ts: str) -> int:
+    from datetime import datetime
+    return int(datetime.fromisoformat(ts).timestamp() * 1000)
+
+
+def get_closed_trades() -> Dict:
+    """Closed manual trades with their price path (1m), stop path and fills, for looking back."""
+    if time.time() - _closed["t"] < 120 and _closed["data"]:
+        return _closed["data"]
+    try:
+        rows = [json.loads(l) for l in MANUAL.read_text().splitlines() if l.strip()]
+    except FileNotFoundError:
+        rows = []
+    acct = os.environ.get("HL_ACCOUNT", "0xf37fbcf0b3c1eec5553de890f7aacacd5aba4cf5")
+    trades, cur = [], None
+    for r in rows:
+        if r["event"] == "OPEN":
+            cur = {"coin": r["coin"], "side": r["side"], "sz": r["sz"], "entry": r["px"], "lev": r.get("lev"),
+                   "open_ms": _ms(r["ts"]), "stops": [[_ms(r["ts"]), r["stop"]]]}
+        elif cur and r["event"] == "MOVE_STOP":
+            cur["stops"].append([_ms(r["ts"]), float(r["stop"])])
+        elif cur and r["event"] in ("TRAIL_END", "CLOSE", "TIME_EXIT"):
+            cur["end_ms"] = _ms(r["ts"])
+            trades.append(cur)
+            cur = None
+    out = []
+    with httpx.Client(timeout=15) as c:
+        for t in trades:
+            fills = _q(c, {"type": "userFillsByTime", "user": acct, "startTime": t["open_ms"] - 60_000,
+                           "endTime": t["end_ms"] + 60_000})
+            closes = [f for f in fills if f["coin"] == t["coin"] and f["dir"].startswith("Close")]
+            opens = [f for f in fills if f["coin"] == t["coin"] and f["dir"].startswith("Open")]
+            if closes:
+                t["exit"] = float(closes[-1]["px"])
+                t["exit_ms"] = closes[-1]["time"]
+            t["pnl"] = round(sum(float(f["closedPnl"]) for f in closes), 2)
+            t["fees"] = round(sum(float(f["fee"]) for f in closes + opens), 2)
+            t["net"] = round(t["pnl"] - t["fees"], 2)
+            s, e = t["open_ms"] - 90 * 60_000, t.get("exit_ms", t["end_ms"]) + 90 * 60_000
+            k = _q(c, {"type": "candleSnapshot", "req": {"coin": t["coin"], "interval": "1m", "startTime": s, "endTime": e}})
+            t["candles"] = [[x["t"], float(x["h"]), float(x["l"]), float(x["c"])] for x in k]
+            out.append(t)
+    data = {"trades": out[::-1]}
+    _closed.update(t=time.time(), data=data)
+    return data

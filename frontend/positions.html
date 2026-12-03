@@ -61,6 +61,8 @@
         <div class="stat"><div class="v" id="s-btc">--</div><div class="l">BTC</div></div>
     </div>
     <div id="cards"></div>
+    <h2 style="font-size:15px;color:var(--text-secondary);margin:24px 0 10px">📜 Gesloten trades</h2>
+    <div id="closed"><div class="card muted">laden…</div></div>
     <p class="muted" style="font-size:11px">Hyperliquid bot-account <span id="acct"></span>. Ververst elke 5 s. Stops staan op de beurs zelf.</p>
 </div>
 <script>
@@ -207,7 +209,73 @@ setInterval(() => {
     document.getElementById('upd').textContent = last ? `${Math.round(age)} s geleden` : 'laden…';
     document.getElementById('dot').className = 'dot' + (age > 20 ? ' stale' : '');
 }, 1000);
+// ---- closed trades: price path (1m high/low band + close), stop path, entry/exit markers ----
+function closedSvg(t) {
+    const k = t.candles; if (!k.length) return '';
+    const W = 1000, H = 300, R = 70, T = 12, B = 24;
+    const exitMs = t.exit_ms || t.end_ms;
+    const lo0 = Math.min(...k.map(x => x[2])), hi0 = Math.max(...k.map(x => x[1]), ...t.stops.map(x => x[1]));
+    const pad = (hi0 - lo0) * 0.06, lo = lo0 - pad, hi = hi0 + pad;
+    const t0 = k[0][0], t1 = k[k.length - 1][0];
+    const X = v => (v - t0) / (t1 - t0) * (W - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const line = k.map((x, i) => `${i ? 'L' : 'M'}${X(x[0]).toFixed(1)},${Y(x[3]).toFixed(1)}`).join('');
+    const band = k.map((x, i) => `${i ? 'L' : 'M'}${X(x[0]).toFixed(1)},${Y(x[1]).toFixed(1)}`).join('') +
+                 k.slice().reverse().map(x => `L${X(x[0]).toFixed(1)},${Y(x[2]).toFixed(1)}`).join('') + 'Z';
+    // stop as a step line from open to exit
+    let sp = '', prev = null;
+    t.stops.forEach(([ts, v], i) => {
+        const x = X(ts);
+        sp += prev === null ? `M${x},${Y(v)}` : `L${x},${Y(prev)}L${x},${Y(v)}`;
+        prev = v;
+    });
+    sp += `L${X(exitMs)},${Y(prev)}`;
+    const low = k.filter(x => x[0] >= t.open_ms && x[0] <= exitMs).reduce((a, b) => b[2] < a[2] ? b : a, k[0]);
+    let grid = '';
+    for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4;
+        grid += `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border-color)" stroke-width="0.6"/><text class="lbl" x="${W - R + 4}" y="${Y(v) + 3}">${f(v, 0)}</text>`; }
+    let xl = '';
+    for (let i = 0; i <= 4; i++) { const v = t0 + (t1 - t0) * i / 4;
+        xl += `<text class="lbl" x="${X(v)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${new Date(v).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</text>`; }
+    const mark = (ms, v, color, txt, up) => `<circle cx="${X(ms)}" cy="${Y(v)}" r="6" fill="${color}" stroke="var(--bg-secondary)" stroke-width="2"/>
+        <text class="lbl" x="${X(ms)}" y="${Y(v) + (up ? -12 : 20)}" text-anchor="middle" style="fill:${color};font-weight:700">${txt}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:300px">
+        ${grid}
+        <rect x="${X(t.open_ms)}" y="0" width="${Math.max(0, X(exitMs) - X(t.open_ms))}" height="${H - B}" fill="var(--accent-secondary)" opacity="0.06"/>
+        <path d="${band}" fill="var(--text-muted)" opacity="0.15"/>
+        <path d="${line}" fill="none" stroke="var(--text-primary)" stroke-width="1.4" vector-effect="non-scaling-stroke"/>
+        <line x1="0" x2="${W - R}" y1="${Y(t.entry)}" y2="${Y(t.entry)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/>
+        <path d="${sp}" fill="none" stroke="var(--accent-danger)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        ${mark(t.open_ms, t.entry, 'var(--accent-secondary)', 'in ' + f(t.entry, 0), true)}
+        ${t.exit ? mark(exitMs, t.exit, 'var(--accent-primary)', 'uit ' + f(t.exit, 0), true) : ''}
+        ${mark(low[0], low[2], 'var(--accent-danger)', 'bodem ' + f(low[2], 0), false)}
+        ${xl}
+      </svg>
+      <div class="barlbl"><span>— koers (1 min, grijze band = hoog/laag)</span><span style="color:var(--accent-danger)">— stop (trailing)</span><span>- - instap</span></div>`;
+}
+
+async function loadClosed() {
+    try {
+        const d = await (await fetch('/api/my-positions/closed', {credentials: 'same-origin'})).json();
+        document.getElementById('closed').innerHTML = d.trades.length ? d.trades.map(t => {
+            const dur = Math.round(((t.exit_ms || t.end_ms) - t.open_ms) / 60000);
+            const move = t.exit ? (t.side === 'short' ? t.entry - t.exit : t.exit - t.entry) : null;
+            return `<div class="card">
+              <div class="head"><div><span class="coin">${t.coin}</span><span class="side ${t.side}">${t.side} ${t.lev}x</span>
+                <span class="muted" style="font-size:12px;margin-left:8px">${new Date(t.open_ms).toLocaleString('nl-NL', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})} · ${dur} min</span></div>
+                <div class="pnl ${cls(t.net)}">${usd(t.net, true)}</div></div>
+              <div class="grid">
+                <div><div class="k">Instap → uit</div><div class="x">${f(t.entry, 0)} → ${t.exit ? f(t.exit, 0) : '--'}</div></div>
+                <div><div class="k">Grootte</div><div class="x">${t.sz}</div></div>
+                <div><div class="k">Bruto / kosten</div><div class="x">${usd(t.pnl, true)} / ${usd(-t.fees)}</div></div>
+                <div><div class="k">Stop verplaatst</div><div class="x">${t.stops.length - 1}×</div></div>
+              </div>
+              <div class="chart">${closedSvg(t)}</div></div>`;
+        }).join('') : '<div class="card muted">Nog geen gesloten trades.</div>';
+    } catch (e) { console.error(e); }
+}
+
 load(); setInterval(load, 5000);
+loadClosed(); setInterval(loadClosed, 120000);
 </script>
 </body>
 </html>
