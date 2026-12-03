@@ -113,3 +113,12 @@ Bigger pump → bigger fade, but listings without a pump still made money on ave
 significant). Old coins (TRB-like) work too. **No filter added**: too little data, and skipping
 the small-pump half would throw away positive trades. Re-check when n ≥ 40. Script: scratchpad
 `fade_pump.py`.
+
+## Naast een handmatige positie (2026-12-03)
+
+Joris shortte BTC handmatig op hetzelfde account (`scripts/manual_btc_short.py`, trailing stop in
+`backend/manual_trail.py`). De live-bot dacht dat hij de enige trader was: de orphan-sweep zou die short
+binnen 2 minuten sluiten, de BTC-hedge zou ertegen wegstrepen en `market_close("BTC")` bij de exit zou
+de hele short sluiten. Nu: coins van een actieve handmatige positie (`_manual_coins()`) worden
+genegeerd door de sweep en de flat-check, en de hedge gaat dan via **ETH** (opgeslagen als `hedge` in
+LIVE_ENTER; exit en PnL gebruiken die). Getest met een mock: bij een open BTC-short raakt de bot BTC niet.

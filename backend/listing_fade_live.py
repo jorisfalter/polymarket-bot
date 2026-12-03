@@ -16,6 +16,7 @@ hand: exits use market_close, which closes the whole coin/BTC position.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Dict, List, Optional
@@ -115,9 +116,30 @@ def _position(info, account: str, coin: str) -> float:
     return 0.0
 
 
+def _manual_coins() -> set:
+    """Coins of Joris' manual positions on this account (2026-12-03: BTC short with trailing stop,
+    `manual_trail.py`). The fade bot must never touch them: no orphan flatten, no leverage change,
+    no BTC hedge that would net against them (exits use market_close = whole coin position)."""
+    try:
+        from .manual_trail import STATE, COIN
+        st = json.loads(STATE.read_text())
+        return {COIN} if st.get("active") else set()
+    except Exception:
+        return set()
+
+
+def _hedge_coin(manual: set) -> Optional[str]:
+    for c in ("BTC", "ETH"):  # ETH when BTC is taken by a manual position
+        if c not in manual:
+            return c
+    return None
+
+
 def _open_positions(info, account: str) -> Dict[str, float]:
+    manual = _manual_coins()
     return {p["position"]["coin"]: float(p["position"]["szi"])
-            for p in info.user_state(account)["assetPositions"] if float(p["position"]["szi"]) != 0}
+            for p in info.user_state(account)["assetPositions"]
+            if float(p["position"]["szi"]) != 0 and p["position"]["coin"] not in manual}
 
 
 def _flatten(info, ex, account: str, coins) -> List[str]:
@@ -140,13 +162,16 @@ def _enter(info, ex, account: str, r: Dict) -> Dict:
     eq = _equity(info, account)
     if eq < MIN_EQUITY_USD:
         return {"event": "LIVE_SKIP", "reason": f"equity {eq:.2f} < {MIN_EQUITY_USD}"}
+    hedge = _hedge_coin(_manual_coins())
+    if not hedge or coin in _manual_coins():
+        return {"event": "LIVE_SKIP", "reason": "no free hedge coin / coin held manually"}
     mids = info.all_mids()
-    px, btc = float(mids[coin]), float(mids["BTC"])
+    px, btc = float(mids[coin]), float(mids[hedge])
     sz = _size(info, coin, px)
     if sz * px > MAX_LEG_USD:
         return {"event": "LIVE_SKIP", "reason": f"size step too coarse: {sz} x {px} > ${MAX_LEG_USD}"}
     entry_ms = int(time.time() * 1000)  # after the flat check: earlier exits' fills are older
-    for c in (coin, "BTC"):
+    for c in (coin, hedge):
         lev = ex.update_leverage(LEVERAGE, c, False)
         if not isinstance(lev, dict) or lev.get("status") != "ok":
             return {"event": "LIVE_SKIP", "reason": f"leverage {c}: {str(lev)[:200]}"}
@@ -156,34 +181,34 @@ def _enter(info, ex, account: str, r: Dict) -> Dict:
         return {"event": "LIVE_SKIP" if not left else "LIVE_ERROR", "reason": "short not filled", "mid": px,
                 "left_open": left}
     short_sz, short_px = float(f["totalSz"]), float(f["avgPx"])
-    fb = _filled(ex.market_open("BTC", True, _size(info, "BTC", btc), None, SLIPPAGE))
+    fb = _filled(ex.market_open(hedge, True, _size(info, hedge, btc), None, SLIPPAGE))
     if not fb:
-        left = _flatten(info, ex, account, [coin, "BTC"])
-        return {"event": "LIVE_ERROR", "reason": "BTC hedge not filled; flattened", "left_open": left}
+        left = _flatten(info, ex, account, [coin, hedge])
+        return {"event": "LIVE_ERROR", "reason": f"{hedge} hedge not filled; flattened", "left_open": left}
     trig = _px(info, coin, short_px * (1 + STOP_PCT / 100))
     stop = ex.order(coin, True, short_sz, _px(info, coin, trig * 1.1),
                     {"trigger": {"triggerPx": trig, "isMarket": True, "tpsl": "sl"}}, reduce_only=True)
     if not _resting_oid(stop):  # no stop on the exchange = no trade
-        left = _flatten(info, ex, account, [coin, "BTC"])
+        left = _flatten(info, ex, account, [coin, hedge])
         return {"event": "LIVE_ERROR", "reason": f"stop not placed ({str(stop)[:200]}); flattened",
                 "left_open": left, "short_px": short_px, "mid_at_order": px}
     return {"event": "LIVE_ENTER", "entry_ms": entry_ms, "short_sz": short_sz, "short_px": short_px, "mid_at_order": px,
             "slippage_pct": round((px / short_px - 1) * 100, 3),  # >0 = sold below mid (cost)
-            "btc_sz": float(fb["totalSz"]), "btc_px": float(fb["avgPx"]),
+            "hedge": hedge, "btc_sz": float(fb["totalSz"]), "btc_px": float(fb["avgPx"]),
             "stop_trigger": trig, "stop_oid": _resting_oid(stop), "stop_resp": str(stop)[:300],
             "equity_before": round(eq, 2)}
 
 
-def _realized(info, account: str, coin: str, since_ms: int) -> Dict:
+def _realized(info, account: str, coin: str, since_ms: int, hedge: str = "BTC") -> Dict:
     fills = info.user_fills_by_time(account, since_ms)
     out = {"closed_pnl": 0.0, "fees": 0.0, "funding": 0.0}
     for f in fills:
-        if f["coin"] in (coin, "BTC"):
+        if f["coin"] in (coin, hedge):
             out["closed_pnl"] += float(f.get("closedPnl", 0))
             out["fees"] += float(f.get("fee", 0))
     try:
         for x in info.post("/info", {"type": "userFunding", "user": account, "startTime": since_ms}):
-            if x["delta"]["coin"] in (coin, "BTC"):
+            if x["delta"]["coin"] in (coin, hedge):
                 out["funding"] += float(x["delta"]["usdc"])
     except Exception:
         pass
@@ -194,7 +219,12 @@ def _realized(info, account: str, coin: str, since_ms: int) -> Dict:
 def _exit(info, ex, account: str, live: Dict, reason: str) -> Optional[Dict]:
     """Close both legs. Returns None (= retry next cycle) while anything is still open."""
     coin = live["coin"]
-    left = _flatten(info, ex, account, [coin, "BTC"])
+    hedge = live.get("hedge", "BTC")
+    if hedge in _manual_coins():  # old episode hedged in BTC while a manual BTC position is open
+        logger.error(f"listing_fade LIVE exit {coin}: hedge {hedge} is held manually; closing only {coin}")
+        _warn(f"hedgeclash:{coin}", f"exit {coin}: hedge {hedge} zit in handmatige positie, alleen {coin} gesloten")
+        hedge = None
+    left = _flatten(info, ex, account, [coin] + ([hedge] if hedge else []))
     if left:
         logger.error(f"listing_fade LIVE exit {coin}: still open {left}, retrying next cycle")
         _warn(f"stuck:{coin}", f"exit {coin} lukt niet, nog open: {left} (probeert elke 2 min opnieuw)")
@@ -204,7 +234,7 @@ def _exit(info, ex, account: str, live: Dict, reason: str) -> Optional[Dict]:
             ex.cancel(coin, live["stop_oid"])  # reduce-only, harmless if it lingers
         except Exception:
             pass
-    rec = {"event": "LIVE_EXIT", "reason": reason, **_realized(info, account, coin, live["entry_ms"])}
+    rec = {"event": "LIVE_EXIT", "reason": reason, **_realized(info, account, coin, live["entry_ms"], hedge or "BTC")}
     rec["equity_after"] = round(_equity(info, account), 2)
     return rec
 
@@ -283,7 +313,7 @@ def step(journal: List[Dict], append, now_ms: int):
         except Exception as e:
             # never leave an unmanaged position behind after a half-done entry
             rec = {"event": "LIVE_ERROR", "reason": str(e)[:300],
-                   "left_open": _flatten(info, ex, account, [r["coin"], "BTC"])}
+                   "left_open": _flatten(info, ex, account, [r["coin"]] + [c for c in ("BTC", "ETH") if c not in _manual_coins()][:1])}
         rec.setdefault("entry_ms", now_ms)
         rec.update({"event_id": r["event_id"], "coin": r["coin"], "ts": _ts()})
         append(rec)
