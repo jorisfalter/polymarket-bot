@@ -607,6 +607,9 @@ async def lifespan(app: FastAPI):
                       id='pm_insider_outcomes_job', max_instances=1, coalesce=True)
     scheduler.add_job(pm_chain_insider.weekly_summary, 'cron', day_of_week='fri', hour=16, minute=0,
                       id='pm_insider_weekly_job', max_instances=1, coalesce=True)
+    from . import x_monitor as _xm
+    scheduler.add_job(_xm.run_cycle, 'interval', seconds=60, id='x_monitor_job',
+                      max_instances=1, coalesce=True)
     from . import manual_trail as _mt
     scheduler.add_job(_mt.run_cycle, 'interval', seconds=60, id='manual_trail_job',
                       max_instances=1, coalesce=True)
@@ -1657,6 +1660,12 @@ async def my_positions_candles(coin: str, hours: int = 24):
 async def my_positions_closed():
     from .my_positions import get_closed_trades
     return await asyncio.to_thread(get_closed_trades)
+
+
+@app.get("/api/x-monitor")
+async def x_monitor_recent(limit: int = 50):
+    from .x_monitor import get_recent
+    return get_recent(min(limit, 500))
 
 
 @app.get("/positions")
