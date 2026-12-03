@@ -45,8 +45,8 @@ def _agency_alert(h: str, st: dict) -> bool:
         return False
     last = st.setdefault("agency_sent", {})
     k = m.group(0).upper()
-    if official:
-        return True
+    if official:  # 3/12 18:52: an old NSA explainer page ("A Digital Armor") also came through -> need an action word
+        return bool(ACTION.search(h) or re.search(r"advis|urg|guidance|releas|announc|warn|alert", h, re.I))
     if time.time() - last.get(k, 0) < 3 * 3600:   # press: one per agency per 3 h; official pages always
         return False
     last[k] = time.time()
