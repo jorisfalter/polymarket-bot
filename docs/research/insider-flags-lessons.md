@@ -35,4 +35,6 @@ veranderd is. De ruwe data staat in `data/hl_insider.jsonl` en `data/pm_insider.
 | 30/11 | Volg-trade xyz:MU short $5, 5x | open | De gevolgde wallet zit −$0,9k tot −$2,4k; geen voorkennis zichtbaar tot nu toe. |
 | 2/12 | Listing-fade TRB short $11 + BTC long | open (sluit 3/12 05:02 UTC) | Geen pomp vóór de instap. De backtest zegt dat zulke listings nog steeds licht positief zijn (n=7, zie `listing-pump-fade.md`). Slippage 0,035% (backtest neemt 0,25% aan). |
 
+| 3/12 | **Handmatige BTC-short (Joris) op NSA/post-quantum-nieuws**, $274 margin 10x @56.317 | **+$120,38** (trailing stop 2,5%, uit @53.758 na dieptepunt 52.404) | Eerste klap (05-08 UTC) gemist: het startschot was een tweet van de Cloudflare-CEO om 03:25 UTC, wij lezen X niet. Onze vlaggen (RSA-2048-YES 04:04, NET-long 05:25) zagen het wél maar niemand checkte het nieuws. Trailing stop pakte de liquidatie-cascade (09:40-09:55, ~$1B longs) en stapte uit bij de eerste opleving. Exit-Telegram ging verloren door een timeout → retry gebouwd. |
+
 Nieuwe lessen hier bijschrijven als een vlag of trade afloopt, met wat er in de code veranderde.
