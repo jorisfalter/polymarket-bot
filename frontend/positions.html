@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mijn posities | AI Trading</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css?v=16">
+    <script src="/static/theme.js?v=2"></script>
+    <style>
+        .wrap { max-width: 900px; margin: 0 auto; padding: 16px; }
+        .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+        .top h1 { font-size: 20px; margin: 0; color: var(--text-primary); }
+        .top .live { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
+        .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-primary); margin-right: 6px; }
+        .dot.stale { background: var(--accent-danger); }
+        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+        @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+        .stat { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 10px; padding: 12px; }
+        .stat .v { font-family: var(--font-mono); font-size: 20px; font-weight: 600; color: var(--text-primary); }
+        .stat .l { font-size: 10px; text-transform: uppercase; color: var(--text-secondary); margin-top: 4px; letter-spacing: .5px; }
+        .card { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+        .card .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+        .card .coin { font-size: 18px; font-weight: 700; color: var(--text-primary); }
+        .side { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; margin-left: 8px; text-transform: uppercase; }
+        .side.short { background: rgba(255,80,80,.15); color: var(--accent-danger); }
+        .side.long { background: rgba(0,200,120,.15); color: var(--accent-primary); }
+        .pnl { font-family: var(--font-mono); font-size: 24px; font-weight: 700; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+        @media (max-width: 640px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+        .grid .k { font-size: 10px; text-transform: uppercase; color: var(--text-muted); letter-spacing: .4px; }
+        .grid .x { font-family: var(--font-mono); font-size: 14px; color: var(--text-primary); margin-top: 2px; }
+        .bar { position: relative; height: 8px; background: var(--bg-tertiary); border-radius: 4px; margin-top: 14px; }
+        .bar .m { position: absolute; top: -4px; width: 2px; height: 16px; }
+        .barlbl { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 6px; }
+        .pos { color: var(--accent-primary); } .neg { color: var(--accent-danger); } .muted { color: var(--text-muted); }
+        .warn { color: var(--accent-danger); font-weight: 600; }
+        a { color: var(--accent-secondary); }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="top">
+        <h1>📍 Mijn posities</h1>
+        <div class="live"><span class="dot" id="dot"></span><span id="upd">laden…</span> · <a href="/hyperliquid">insiders</a> · <a href="/crypto">crypto</a></div>
+    </div>
+    <div class="stats">
+        <div class="stat"><div class="v" id="s-eq">--</div><div class="l">Account (incl. open)</div></div>
+        <div class="stat"><div class="v" id="s-upnl">--</div><div class="l">Open winst/verlies</div></div>
+        <div class="stat"><div class="v" id="s-margin">--</div><div class="l">Ingezet (margin)</div></div>
+        <div class="stat"><div class="v" id="s-btc">--</div><div class="l">BTC</div></div>
+    </div>
+    <div id="cards"></div>
+    <p class="muted" style="font-size:11px">Hyperliquid bot-account <span id="acct"></span>. Ververst elke 5 s. Stops staan op de beurs zelf.</p>
+</div>
+<script>
+const f = (n, d = 2) => n == null ? '--' : Number(n).toLocaleString('nl-NL', {minimumFractionDigits: d, maximumFractionDigits: d});
+const usd = (n, sign) => (sign && n > 0 ? '+' : '') + '$' + f(n);
+const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+let last = 0;
+
+function card(p) {
+    const stop = p.stops.length ? p.stops[0].trigger : null;
+    const short = p.side === 'short';
+    // loss if stop hits, distance to stop/liquidation in %
+    const stopLoss = stop ? (short ? -(stop - p.entry) : -(p.entry - stop)) * p.size : null;
+    const toStop = stop ? (stop / p.mark - 1) * 100 : null;
+    const toLiq = p.liq ? (p.liq / p.mark - 1) * 100 : null;
+    // bar from best (left) to stop/liq (right); markers: entry, mark
+    const lo = short ? Math.min(p.entry, p.mark) * 0.97 : (stop || p.liq || p.mark * 0.95);
+    const hi = short ? (stop || p.liq || p.mark * 1.05) : Math.max(p.entry, p.mark) * 1.03;
+    const pct = x => Math.max(0, Math.min(100, (x - lo) / (hi - lo) * 100));
+    const bar = `<div class="bar">
+        <div class="m" style="left:${pct(p.entry)}%;background:var(--text-muted)" title="instap"></div>
+        <div class="m" style="left:${pct(p.mark)}%;background:var(--accent-secondary);width:4px" title="nu"></div>
+        ${stop ? `<div class="m" style="left:${pct(stop)}%;background:var(--accent-danger)" title="stop"></div>` : ''}
+      </div><div class="barlbl"><span>${short ? 'winst ←' : 'stop/liq'}</span><span>instap ${f(p.entry, 1)} · nu ${f(p.mark, 1)}</span><span>${short ? '→ stop' : '→ winst'}</span></div>`;
+    return `<div class="card">
+      <div class="head"><div><span class="coin">${p.coin}</span><span class="side ${p.side}">${p.side} ${p.lev}x</span></div>
+        <div class="pnl ${cls(p.upnl)}">${usd(p.upnl, true)} <span style="font-size:13px">(${p.roe_pct > 0 ? '+' : ''}${f(p.roe_pct, 1)}%)</span></div></div>
+      <div class="grid">
+        <div><div class="k">Grootte</div><div class="x">${p.size} (${usd(p.value)})</div></div>
+        <div><div class="k">Instap → nu</div><div class="x">${f(p.entry, 1)} → ${f(p.mark, 1)}</div></div>
+        <div><div class="k">Stop-loss</div><div class="x ${stop ? '' : 'warn'}">${stop ? f(stop, 0) + ` (${toStop > 0 ? '+' : ''}${f(toStop, 1)}%)` : 'GEEN STOP'}</div></div>
+        <div><div class="k">Verlies bij stop</div><div class="x neg">${stopLoss != null ? usd(stopLoss) : '--'}</div></div>
+        <div><div class="k">Liquidatie</div><div class="x">${p.liq ? f(p.liq, 0) + ` (${toLiq > 0 ? '+' : ''}${f(toLiq, 1)}%)` : '--'}</div></div>
+        <div><div class="k">Margin</div><div class="x">${usd(p.margin)}</div></div>
+        <div><div class="k">Funding betaald</div><div class="x ${cls(-p.funding_paid)}">${usd(p.funding_paid)}</div></div>
+        <div><div class="k">Per 1% koers</div><div class="x">${usd(p.value / 100)}</div></div>
+      </div>${bar}</div>`;
+}
+
+async function load() {
+    try {
+        const r = await fetch('/api/my-positions', {credentials: 'same-origin'});
+        if (r.status === 401) { location.href = '/login'; return; }
+        const d = await r.json();
+        last = Date.now();
+        document.getElementById('s-eq').textContent = usd(d.equity);
+        const u = document.getElementById('s-upnl'); u.textContent = usd(d.upnl, true); u.className = 'v ' + cls(d.upnl);
+        document.getElementById('s-margin').textContent = usd(d.margin);
+        document.getElementById('s-btc').textContent = '$' + f(d.btc, 0);
+        document.getElementById('acct').textContent = d.account.slice(0, 6) + '…' + d.account.slice(-4);
+        document.getElementById('cards').innerHTML = d.positions.length
+            ? d.positions.sort((a, b) => b.value - a.value).map(card).join('')
+            : '<div class="card muted">Geen open posities.</div>';
+        document.title = `${usd(d.upnl, true)} | Mijn posities`;
+    } catch (e) { console.error(e); }
+}
+setInterval(() => {
+    const age = (Date.now() - last) / 1000;
+    document.getElementById('upd').textContent = last ? `${Math.round(age)} s geleden` : 'laden…';
+    document.getElementById('dot').className = 'dot' + (age > 20 ? ' stale' : '');
+}, 1000);
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>

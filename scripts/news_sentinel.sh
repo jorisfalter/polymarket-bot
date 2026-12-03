@@ -16,8 +16,15 @@ fi
 # Pre-fetch headlines here so the model doesn't spend a tool turn on it.
 NEWS=$(python3 scripts/fetch_news.py 2>/dev/null)
 
-OUT=$(claude -p "$(cat scripts/sentinel.md)
+TRIG_BLOCK=""
+if [ -n "$TRIGGER" ]; then
+  TRIG_BLOCK="
+## TRIGGERED RUN (not the hourly one): judge THIS first
+$TRIGGER"
+fi
 
+OUT=$(claude -p "$(cat scripts/sentinel.md)
+$TRIG_BLOCK
 ## Pre-fetched headlines (this hour)
 $NEWS" \
   --model sonnet --max-turns 20 \
@@ -25,7 +32,7 @@ $NEWS" \
 CODE=$?
 
 {
-  echo "=== $(date -u +%FT%TZ) exit=$CODE"
+  echo "=== $(date -u +%FT%TZ) exit=$CODE ${TRIGGER:+[triggered]}"
   echo "$OUT" | tail -25
 } >> "$LOG"
 

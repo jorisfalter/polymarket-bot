@@ -1638,6 +1638,18 @@ async def hl_copy_status():
     return await asyncio.to_thread(get_status)
 
 
+@app.get("/api/my-positions")
+async def my_positions():
+    from .my_positions import get_positions
+    return await asyncio.to_thread(get_positions)
+
+
+@app.get("/positions")
+async def serve_positions():
+    return FileResponse("frontend/positions.html",
+                        headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
 @app.get("/hyperliquid")
 async def serve_hyperliquid():
     return FileResponse(

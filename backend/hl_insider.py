@@ -247,6 +247,48 @@ def _telegram_worthy(coin: str) -> bool:
     return ":" in coin and coin.split(":", 1)[1] not in MACRO
 
 
+_name_cache: Dict[str, Optional[str]] = {}
+SENTINEL_TRIGGERS = DATA / "sentinel_triggers.jsonl"
+
+
+async def _news(coin: str) -> List[str]:
+    """Company name via Yahoo search, then up to 3 Google News headlines of the last 24h.
+    Joris 2026-12-03: the NET long came 13h after the NSA post-quantum advisory and was judged a
+    gamble because nobody checked the news."""
+    import re, html
+    tk = coin.split(":", 1)[-1]
+    try:
+        async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "Mozilla/5.0"}) as c:
+            if tk not in _name_cache:
+                r = await c.get("https://query1.finance.yahoo.com/v1/finance/search",
+                                params={"q": tk, "quotesCount": 1, "newsCount": 0})
+                q = (r.json().get("quotes") or [{}])[0]
+                _name_cache[tk] = (q.get("shortname") or q.get("longname")) if q.get("symbol") == tk else None
+            name = _name_cache[tk]
+            if not name:
+                return []
+            short = re.sub(r",? (Inc\.?|Corp\.?|Corporation|Ltd\.?|plc|N\.V\.|Holdings?|Co\.)$", "", name).strip()
+            t = (await c.get("https://news.google.com/rss/search", params={
+                "q": f'"{short}" when:1d', "hl": "en-US", "gl": "US", "ceid": "US:en"})).text
+            heads = [html.unescape(h) for h in re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", t)
+                     if "Google News" not in h][:3]
+            return [f"{short}"] + heads
+    except Exception as e:
+        logger.debug(f"hl_insider news {coin}: {e}")
+        return []
+
+
+def _trigger_sentinel(rec: Dict, heads: List[str]):
+    try:
+        with SENTINEL_TRIGGERS.open("a") as f:
+            f.write(json.dumps({"ts": rec["ts"], "source": "hyperliquid", "pattern": rec["pattern"],
+                                "text": f"Hyperliquid fresh wallet {rec['side']} {rec['coin']} ${rec['position_usd']:,}, "
+                                        f"wallet {rec['wallet_age_days']}d, deposited ${rec['deposits_usd']:,}. "
+                                        f"Headlines: {' | '.join(heads)}"}) + "\n")
+    except Exception as e:
+        logger.warning(f"hl_insider: sentinel trigger failed: {e}")
+
+
 async def _alert(rec: Dict):
     # Main-dex crypto (ADA, XTEN, ...): journal + page only. Joris 2026-12-01: real inside
     # information on crypto is very rare; the HIP-3 stock/index/pre-IPO markets are the point.
@@ -270,17 +312,22 @@ async def _alert(rec: Dict):
         from .integrations import send_telegram, _esc
         coin = rec["coin"]
         new = "🆕 <b>Nieuwe markt</b> (minder dan 7 dagen genoteerd)\n" if rec.get("new_market") else ""
+        heads = await _news(coin)
+        news = (f"📰 <b>Nieuws {_esc(heads[0])} (24u)</b>:\n" + "".join(f"• {_esc(h[:120])}\n" for h in heads[1:])
+                if len(heads) > 1 else "📰 geen nieuws gevonden (24u)\n")
         msg = (f"🕵️ <b>Hyperliquid: verse wallet, grote positie</b>\n{new}"
                f"<b>{_esc(coin)}</b> {rec['side'].upper()} ${rec['position_usd']:,} "
                f"({rec['pct_of_oi']}% van open interest) @ {rec['px']}\n"
                f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
                f"Gestort ~${rec['deposits_usd']:,}, laatste storting {rec['hours_since_last_deposit']}u voor de trade\n"
                f"{_funder_line(rec.get('funder'))}"
+               f"{news}"
                f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">markt</a> · "
                f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
                f"<i>Alleen detectie; uitkomst na 24u/72u volgt in het dashboard.</i>")
         await send_telegram(msg, disable_web_page_preview=True)
         _append({"event": "SENT", "ts": _now_iso(), "flag_ts": rec["ts"]})
+        _trigger_sentinel(rec, heads)
     except Exception as e:
         logger.warning(f"hl_insider: telegram failed: {e}")
 

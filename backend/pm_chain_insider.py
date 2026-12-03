@@ -203,6 +203,43 @@ def _esc(s) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Joris 2026-12-03: the RSA-2048 "Yes" bet (408x the wallet's usual stake, $1k at 1.6c, 3/12 04:04 UTC)
+# came 4h before BTC fell 5% on the NSA post-quantum advisory and never reached Telegram. Extreme
+# concentration goes to Telegram again, even with TELEGRAM_LIVE off.
+CONC_TG_MIN = 100
+CONC_TG_MIN_USD = 500
+SENTINEL_TRIGGERS = Path(__file__).resolve().parent.parent / "data" / "sentinel_triggers.jsonl"
+
+
+def _trigger_sentinel(rec: Dict):
+    """Queue the flag for the news sentinel (host cron reads this file every 2 min)."""
+    if rec["pattern"] == "concentrated_longshot" and (rec.get("concentration") or 0) < 30:
+        return
+    try:
+        with SENTINEL_TRIGGERS.open("a") as f:
+            f.write(json.dumps({"ts": rec["ts"], "source": "polymarket", "pattern": rec["pattern"],
+                                "text": f"Polymarket {rec['pattern']}: ${rec['usd']:,} on '{rec['question']}' -> "
+                                        f"{rec['outcome']} @ {rec['avg_px']}, wallet {rec['wallet_age_days']}d, "
+                                        f"concentration {rec.get('concentration')}"}) + "\n")
+    except Exception as e:
+        logger.warning(f"pm_insider: sentinel trigger failed: {e}")
+
+
+async def _alert_conc(rec: Dict):
+    try:
+        from .integrations import send_telegram
+        url = f"https://polymarket.com/event/{rec['event_slug']}" if rec.get("event_slug") else "https://polymarket.com"
+        msg = (f"🎯 <b>Polymarket: uitzonderlijk geconcentreerde gok</b>\n"
+               f"<b>{_esc(rec['question'])}</b> → <b>{_esc(rec['outcome'])}</b>\n"
+               f"${rec['usd']:,} @ {rec['avg_px']*100:.1f}c = <b>{rec['concentration']:.0f}×</b> zijn gewone inzet\n"
+               f"Wallet {rec['wallet_age_days']} dagen oud, {len(rec['markets'])} markten\n"
+               f"<a href=\"{url}\">markt</a> · <a href=\"https://polymarket.com/profile/{rec['user']}\">wallet</a>\n"
+               f"<i>Check het nieuws: wat weet hij?</i>")
+        await send_telegram(msg, disable_web_page_preview=True)
+    except Exception as e:
+        logger.warning(f"pm_insider: telegram failed: {e}")
+
+
 async def _alert(rec: Dict):
     if not TELEGRAM_LIVE:
         return
@@ -275,8 +312,11 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     _append(rec)
     _state["flags"] += 1
     logger.warning(f"pm_insider FLAG {m['question'][:60]} {m['outcome']} ${usd:,.0f} wallet {w['age_days']}d")
-    if pattern == "fresh_wallet":  # concentrated_longshot: journal + page only until we know its noise
+    if pattern == "fresh_wallet":
         await _alert(rec)
+    elif conc >= CONC_TG_MIN and usd >= CONC_TG_MIN_USD:
+        await _alert_conc(rec)
+    _trigger_sentinel(rec)
 
 
 async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):
