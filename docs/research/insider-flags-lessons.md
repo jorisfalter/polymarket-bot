@@ -25,6 +25,7 @@ veranderd is. De ruwe data staat in `data/hl_insider.jsonl` en `data/pm_insider.
 | 1/12, 2/12 | BE long $142k en $93k | **Kleine storting ($12-16k) met 8-10x hefboom** = gokker. Binnen 30-75 minuten alles kwijt. Een insider zet geen hele inzet in om op een spike te springen. | Voorstel: Telegram pas vanaf een storting van ≥$50k (nog niet beslist). |
 | 2/12 | EUR short $1,3M, JPY, Brent | **Macro-markten** (FX, indexen, rentes, grondstoffen) zijn te groot om te beïnvloeden en er is geen bedrijfsgeheim. | Geen Telegram voor `MACRO` in `hl_insider.py`. |
 | 30/11 | ANT short $30M | Grote, vroege inzet maar 24u later −13,6% (account van $6M naar $2,3M). Ook een walvis met een verhaal kan gewoon fout zitten. | Blijft gevolgd (liquidatie op $122,8). |
+| 2/12 | Eén wallet ($5M gestort, 0 dagen oud) shortte avond AAOI, BB, IREN, NBIS, SOXL, PURRDAT: ~$2,8M, 10x | Een **mandje** shorts op AI/datacenter-aandelen is een sectorvisie of hedge, geen bedrijfsgeheim. Gaf 5 losse meldingen. | Max 1 Telegram per wallet per 24u; de rest alleen in het journal. |
 | 1/12 | Polymarket: Roma, Glucksmann 2027, Clarity Act $27, Elon-tweets | Sport, verre longshots, loterijtickets en kleine bedragen zijn ruis. | Uitsluitingen + PM live-Telegram uit; alleen vrijdag-overzicht. |
 
 ## Echt-geld-trades

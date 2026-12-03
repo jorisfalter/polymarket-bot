@@ -258,6 +258,14 @@ async def _alert(rec: Dict):
     if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern") == "deposit_then_bet"
            and r["ts"][:10] == today and _telegram_worthy(r["coin"])) > MAX_ALERTS_PER_DAY:
         return
+    # one Telegram per wallet per 24h: 2/12 evening one $5M wallet shorting an AI-stock basket
+    # (AAOI, BB, IREN, NBIS, PURRDAT) sent five separate alerts. Later coins stay in the journal.
+    rows = _read()
+    sent = {r["flag_ts"] for r in rows if r.get("event") == "SENT"}
+    cutoff = datetime.fromisoformat(rec["ts"]).timestamp() - 86400
+    if any(r.get("event") == "FLAG" and r.get("user") == rec["user"] and r["ts"] in sent
+           and datetime.fromisoformat(r["ts"]).timestamp() > cutoff for r in rows):
+        return
     try:
         from .integrations import send_telegram, _esc
         coin = rec["coin"]
