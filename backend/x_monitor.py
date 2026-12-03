@@ -72,20 +72,24 @@ def _state() -> Dict:
 
 
 def _fetch(since: int) -> List[Dict]:
-    q = " OR ".join(f"from:{a}" for a in ACCOUNTS)
-    out, cursor = [], None
-    for _ in range(3):  # at most 60 new tweets per minute
-        params = {"query": f"({q}) since_time:{since}", "queryType": "Latest"}
-        if cursor:
-            params["cursor"] = cursor
-        r = httpx.get(API, params=params, headers={"X-API-Key": _key()}, timeout=20)
-        r.raise_for_status()
-        d = r.json()
-        out += d.get("tweets", [])
-        if not d.get("has_next_page"):
-            break
-        cursor = d.get("next_cursor")
-        time.sleep(5)
+    # 3/12: one query with 29 accounts gave HTTP 400 (query too long) -> chunks of 15 accounts
+    names = list(ACCOUNTS)
+    out = []
+    for i in range(0, len(names), 15):
+        q = " OR ".join(f"from:{a}" for a in names[i:i + 15])
+        cursor = None
+        for _ in range(3):  # at most 60 new tweets per chunk per minute
+            params = {"query": f"({q}) since_time:{since}", "queryType": "Latest"}
+            if cursor:
+                params["cursor"] = cursor
+            r = httpx.get(API, params=params, headers={"X-API-Key": _key()}, timeout=20)
+            r.raise_for_status()
+            d = r.json()
+            out += d.get("tweets", [])
+            if not d.get("has_next_page"):
+                break
+            cursor = d.get("next_cursor")
+            time.sleep(5)
     return out
 
 
