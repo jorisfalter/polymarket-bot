@@ -129,6 +129,39 @@ def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+LOW_CREDITS = 3000  # ~3 hours at one call per minute
+
+
+async def _credit_watch(st: Dict, err: Optional[str] = None):
+    """Joris 3/12: no card on twitterapi.io, so warn when the credits run low or calls start failing.
+    Checked every 15 min (and on any fetch error); one Telegram per state change."""
+    from .integrations import send_telegram
+    now = time.time()
+    if err is None and now - st.get("credits_checked", 0) < 900:
+        return
+    st["credits_checked"] = now
+    try:
+        r = httpx.get("https://api.twitterapi.io/oapi/my/info", headers={"X-API-Key": _key()}, timeout=15)
+        d = r.json() if r.status_code == 200 else {}
+        credits = int(d.get("recharge_credits", 0) or 0) + int(d.get("total_bonus_credits", 0) or 0)
+    except Exception:
+        credits = None
+    st["credits"] = credits
+    level = "dead" if err or credits == 0 else "low" if credits is not None and credits < LOW_CREDITS else "ok"
+    if level != st.get("credit_level", "ok"):
+        if level == "dead":
+            msg = (f"⚠️ <b>X-monitor ligt stil</b>: twitterapi.io geeft fouten of heeft geen tegoed meer "
+                   f"({credits if credits is not None else '?'} credits{', fout: ' + err[:120] if err else ''}). "
+                   f"Opwaarderen op twitterapi.io ($10 ≈ 6 weken).")
+        elif level == "low":
+            msg = (f"🪫 <b>X-monitor: tegoed bijna op</b> ({credits:,} credits ≈ {credits // 22 // 60} uur). "
+                   f"Opwaarderen op twitterapi.io ($10 ≈ 6 weken).")
+        else:
+            msg = f"✅ X-monitor werkt weer ({credits:,} credits)."
+        await send_telegram(msg, disable_web_page_preview=True)
+    st["credit_level"] = level
+
+
 async def run_cycle():
     if not _key():
         return
@@ -140,7 +173,10 @@ async def run_cycle():
         tweets = await asyncio.to_thread(_fetch, since - 60)  # 1 min overlap; dedupe by id
     except Exception as e:
         logger.warning(f"x_monitor: fetch failed: {e}")
+        await _credit_watch(st, str(e))
+        STATE.write_text(json.dumps(st))
         return
+    await _credit_watch(st)
     seen = set(st.get("seen", []))
     new = [t for t in tweets if t["id"] not in seen and not t.get("isRetweet")]
     st["since"] = now
