@@ -607,6 +607,9 @@ async def lifespan(app: FastAPI):
                       id='pm_insider_outcomes_job', max_instances=1, coalesce=True)
     scheduler.add_job(pm_chain_insider.weekly_summary, 'cron', day_of_week='fri', hour=16, minute=0,
                       id='pm_insider_weekly_job', max_instances=1, coalesce=True)
+    from . import manual_trail as _mt
+    scheduler.add_job(_mt.run_cycle, 'interval', seconds=60, id='manual_trail_job',
+                      max_instances=1, coalesce=True)
     from . import hl_insider as _hli
     scheduler.add_job(_hli.watch_snapshot, 'cron', hour=23, minute=50,
                       id='hl_watch_job', max_instances=1, coalesce=True)
