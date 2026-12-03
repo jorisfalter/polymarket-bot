@@ -77,6 +77,26 @@ def step():
         return
     sz = abs(float(pos[0]["szi"]))
     entry = float(pos[0]["entryPx"])
+    # time exit (Joris 3/12: react to the news, hold through the US day, then out)
+    if st.get("close_at") and time.time() >= st["close_at"]:
+        r = ex.market_close(COIN, None, None, 0.03)
+        time.sleep(2)
+        left = [p for p in info.user_state(acct)["assetPositions"] if p["position"]["coin"] == COIN
+                and float(p["position"]["szi"]) < 0]
+        _log({"event": "TIME_EXIT", "resp": str(r)[:300], "left": bool(left)})
+        if left:
+            ALERTS.append("⚠️ BTC-short sluiten op tijd mislukt, probeer opnieuw over 1 min.")
+            return
+        for o in info.frontend_open_orders(acct):
+            if o["coin"] == COIN and o.get("isTrigger"):
+                ex.cancel(COIN, o["oid"])
+        fills = [f for f in info.user_fills_by_time(acct, int(time.time() * 1000) - 120_000) if f["coin"] == COIN]
+        pnl = sum(float(f.get("closedPnl", 0)) - float(f.get("fee", 0)) for f in fills)
+        px = fills[-1]["px"] if fills else "?"
+        st["active"] = False
+        STATE.write_text(json.dumps(st))
+        ALERTS.append(f"⏰ <b>BTC-short gesloten op tijd</b> @ ${px} · resultaat <b>{pnl:+,.2f} USD</b>.")
+        return
     mid = float(info.all_mids()[COIN])
     st["low"] = min(st.get("low") or mid, mid)
     cur = min((float(o["triggerPx"]) for o in stops), default=None)
