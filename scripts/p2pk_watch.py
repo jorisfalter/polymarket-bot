@@ -62,10 +62,14 @@ def main():
                f"Vandaag tot nu: {tot[0]} munten, {tot[1]:,.0f} BTC.\n"
                f"https://mempool.space/tx/{rows[-1].hash}")
         subprocess.run(["python3", "/opt/polymarket-insider/scripts/send_telegram.py", msg], timeout=30)
-        with TRIG.open("a") as f:
-            f.write(json.dumps({"ts": rows[-1].ts.isoformat(), "source": "onchain", "pattern": "p2pk_spend",
-                                "text": msg}) + "\n")
         st["seen"] = (st["seen"] + [r.hash for r in rows])[-2000:]
+        STATE.write_text(json.dumps(st))  # before the trigger write: 3/12 a PermissionError there lost the seen-list
+        try:  # the file is owned by root (written from the container); the host sentinel still sees the Telegram
+            with TRIG.open("a") as f:
+                f.write(json.dumps({"ts": rows[-1].ts.isoformat(), "source": "onchain", "pattern": "p2pk_spend",
+                                    "text": msg}) + "\n")
+        except OSError as e:
+            print(f"trigger write failed: {e}")
     STATE.write_text(json.dumps(st))
 
 
