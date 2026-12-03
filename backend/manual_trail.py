@@ -55,6 +55,19 @@ def _state() -> Dict:
         return {}
 
 
+ROUND = 250            # round BTC levels (x250, x500, x000) attract orders and get tagged
+ROUND_GAP = 0.0025     # a short stop within 0.25% below a round level is moved to just above it
+
+
+def _past_round(want: float) -> float:
+    """Joris 3/12: no stops on round numbers. Price tends to tag a round level and turn there, so a
+    short stop AT or just under one gets hit by the wick. Put it just ABOVE the round level instead."""
+    lvl = -(-want // ROUND) * ROUND          # first round level at or above want
+    if lvl - want <= want * ROUND_GAP:
+        want = lvl + lvl * 0.0012            # ~$60 past it at BTC 50k
+    return float(round(want))
+
+
 def step():
     """Synchronous; call via asyncio.to_thread."""
     st = _state()
@@ -110,7 +123,7 @@ def step():
     want = st["low"] * (1 + trail)
     if be is not None and st["low"] <= entry * (1 - be):
         want = min(want, entry)
-    want = float(round(want))
+    want = _past_round(want)
     STATE.write_text(json.dumps(st))
     if cur is not None and cur - want < MIN_STEP_USD:
         return
