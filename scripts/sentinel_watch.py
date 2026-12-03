@@ -6,13 +6,26 @@ Triggers (Joris 2026-12-03, after the NSA post-quantum advisory was missed for 1
 Prints the trigger context (empty = nothing to do). Max 24 triggered runs per UTC day."""
 import json
 import time
+import html
+import re
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 STATE = Path("/home/app/sentinel/watch_state.json")
 TRIG = Path("/opt/polymarket-insider/data/sentinel_triggers.jsonl")
-MAX_RUNS_PER_DAY = 24
+MAX_RUNS_PER_DAY = 48
+# Canary (Joris 3/12, post-quantum/ECC scare): these P2PKH addresses belong to Satoshi-era keys whose
+# public keys are on-chain; they have NEVER spent. Any spend = someone has the key or broke ECC.
+CANARIES = {"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa": "genesis-adres van Satoshi",
+            "12cbQLTFMXRnSzktFkuoG3eHoMeFtpTu3S": "Satoshi blok 9 (Hal Finney-tx)"}
+NEWS_Q = ('("post-quantum" OR "elliptic curve" OR ECDSA OR secp256k1 OR "RSA-2048" OR "quantum" OR '
+          '"cryptography") (bitcoin OR crypto OR Google OR Anthropic OR OpenAI OR NSA OR Cloudflare OR '
+          'NIST OR CISA OR broken OR cracked OR disclosure) when:1h')
+STRONG = ("broken", "cracked", "break", "factored", "disclos", "details", "paper", "emergency", "bip",
+          "developers", "satoshi", "stolen", "hack", "exploit", "patch", "upgrade", "confirm", "deny",
+          "denies", "clarif", "statement", "not broken", "safe")
 
 
 def main():
@@ -48,6 +61,43 @@ def main():
                 if not first:
                     out.append(f"HACKER NEWS HOT: {h['title']} ({h['points']} pts in {age_h:.1f}h, {h.get('url') or ''})")
         st["hn_seen"] = st["hn_seen"][-300:]
+    except Exception:
+        pass
+    # canaries: spends of never-moved Satoshi-era coins -> Telegram at once, no LLM in between
+    for addr, label in CANARIES.items():
+        try:
+            d = json.loads(urllib.request.urlopen(urllib.request.Request(
+                f"https://mempool.space/api/address/{addr}", headers={"User-Agent": "Mozilla/5.0"}), timeout=15).read())
+            spent = d["chain_stats"]["spent_txo_count"] + d["mempool_stats"]["spent_txo_count"]
+            if spent > st.get("canary", {}).get(addr, 0):
+                import subprocess
+                subprocess.run(["python3", "scripts/send_telegram.py",
+                                f"🚨🚨 <b>SATOSHI-MUNTEN BEWEGEN</b>: {label} <code>{addr}</code> geeft uit "
+                                f"({spent} uitgaven, mempool of chain). Iemand heeft de sleutel of ECC is gekraakt. "
+                                f"https://mempool.space/address/{addr}"], timeout=30)
+                out.append(f"CANARY: never-spent Satoshi-era address {addr} ({label}) just spent coins")
+            st.setdefault("canary", {})[addr] = spent
+        except Exception:
+            pass
+    # targeted news on the post-quantum/ECC story: new headlines with a strong word -> sentinel
+    try:
+
+        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+            {"q": NEWS_Q, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        t = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15
+                                   ).read().decode("utf-8", "replace")
+        seen = st.setdefault("news_seen", [])
+        first_news = not st.get("news_init")
+        st["news_init"] = True
+        for h in re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", t):
+            h = html.unescape(h)
+            key = h.lower()[:90]
+            if "google news" in key or key in seen:
+                continue
+            seen.append(key)
+            if not first_news and any(w in key for w in STRONG):
+                out.append("NEWS (post-quantum story): " + h)
+        st["news_seen"] = seen[-500:]
     except Exception:
         pass
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
