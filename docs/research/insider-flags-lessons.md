@@ -38,3 +38,16 @@ veranderd is. De ruwe data staat in `data/hl_insider.jsonl` en `data/pm_insider.
 | 3/12 | **Handmatige BTC-short (Joris) op NSA/post-quantum-nieuws**, $274 margin 10x @56.317 | **+$120,38** (trailing stop 2,5%, uit @53.758 na dieptepunt 52.404) | Eerste klap (05-08 UTC) gemist: het startschot was een tweet van de Cloudflare-CEO om 03:25 UTC, wij lezen X niet. Onze vlaggen (RSA-2048-YES 04:04, NET-long 05:25) zagen het wél maar niemand checkte het nieuws. Trailing stop pakte de liquidatie-cascade (09:40-09:55, ~$1B longs) en stapte uit bij de eerste opleving. Exit-Telegram ging verloren door een timeout → retry gebouwd. |
 
 Nieuwe lessen hier bijschrijven als een vlag of trade afloopt, met wat er in de code veranderde.
+
+## Lek-check post-quantum-nieuws (2026-12-03)
+
+Vraag van Joris: BTC daalt al 1,5 maand (≈$87k half oktober → $53k), lekte het ECC-nieuws eerder uit?
+- Polymarket "Quantum breaks Bitcoin by Dec 31, 2026": de prijs ging van 0,6% (half okt) naar 1,6-2,1% (31/10-25/11),
+  maar dat waren trades van **$0,70 tot $10** (totaal volume $3,7k sinds april). Geen signaal. De RSA-2048-markten
+  bestaan pas sinds 1/12 (dag vóór het NSA-advies; Musk had eerder een RSA-gerucht gedeeld).
+- On-chain (nieuwsberichten, eigen data niet bereikbaar: blockchair blokkeert ons IP, CoinMetrics-community heeft geen
+  dormancy-metrics): november ~2.400 BTC uit slapende wallets (2010-2017), o.a. twee 2010-mining-rewards van 50 BTC
+  op 13/11 (P2PK = publieke sleutel zichtbaar, precies de kwetsbare soort). Maar 2026 telt in totaal ~227k BTC uit
+  pre-2019-wallets (≈19k/maand gemiddeld): november ligt eronder. Geen ongewone uittocht.
+- Conclusie: geen aanwijzing van een lek; de daling sinds oktober past bij rente (Fed-hike, 10y >5%), Clarity Act,
+  Binance-hack. Wel nuttig: een canary op Satoshi-adressen draait sinds 3/12 (`scripts/sentinel_watch.py`).
