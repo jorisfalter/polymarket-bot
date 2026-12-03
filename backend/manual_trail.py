@@ -125,13 +125,53 @@ def step():
                   + (f"Winst vastgezet: <b>+${locked:,.0f}</b>." if locked >= 0 else f"Max verlies nu ${-locked:,.0f}."))
 
 
+PRICE_ALERTS = DATA / "price_alerts.json"
+
+
+def check_price_alerts():
+    """One-shot price alerts (Joris 3/12): [{"coin","op":"below"|"above","px","note","sent":false}]."""
+    try:
+        alerts = json.loads(PRICE_ALERTS.read_text())
+    except Exception:
+        return
+    pending = [a for a in alerts if not a.get("sent")]
+    if not pending:
+        return
+    import httpx
+    mids = httpx.post("https://api.hyperliquid.xyz/info", json={"type": "allMids"}, timeout=10).json()
+    changed = False
+    for a in pending:
+        px = float(mids.get(a["coin"], 0) or 0)
+        if px and ((a["op"] == "below" and px < a["px"]) or (a["op"] == "above" and px > a["px"])):
+            a["sent"], a["hit_px"], a["hit_ts"] = True, px, _ts()
+            ALERTS.append(f"🔔 <b>{a['coin']} {'onder' if a['op'] == 'below' else 'boven'} ${a['px']:,.0f}</b> "
+                          f"(nu ${px:,.0f}). {a.get('note', '')}")
+            changed = True
+    if changed:
+        PRICE_ALERTS.write_text(json.dumps(alerts, indent=1))
+
+
+_tries: Dict[str, int] = {}
+
+
 async def run_cycle():
     import asyncio
     try:
         await asyncio.to_thread(step)
     except Exception as e:
         logger.error(f"manual_trail: {e}")
+    try:
+        await asyncio.to_thread(check_price_alerts)
+    except Exception as e:
+        logger.error(f"price alerts: {e}")
     if ALERTS:
         from .integrations import send_telegram
         while ALERTS:
-            await send_telegram(ALERTS.pop(0), disable_web_page_preview=True)
+            msg = ALERTS[0]
+            ok = await send_telegram(msg, disable_web_page_preview=True)
+            if ok or _tries.get(msg, 0) >= 10:
+                ALERTS.pop(0)
+                _tries.pop(msg, None)
+            else:  # 3/12 10:04: the exit message timed out and was lost; retry next minute
+                _tries[msg] = _tries.get(msg, 0) + 1
+                break
