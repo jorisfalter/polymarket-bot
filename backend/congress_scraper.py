@@ -382,7 +382,8 @@ async def fetch_capitoltrades_transactions(
 # refresh of a handful of watched politicians that fits the free tier;
 # a dozen+ needs the paid Hobby tier (~$16/mo).
 
-FIRECRAWL_API = "https://api.firecrawl.dev/v1/scrape"
+# v2 since 2026-12-03 (v1 returns 410 from 2026-12-10). v2 has no proxy "stealth"; "enhanced" = anti-bot proxies.
+FIRECRAWL_API = "https://api.firecrawl.dev/v2/scrape"
 
 # Politician name → Congress bioguide ID (== CapitolTrades politician ID).
 # Add a row here when a new name is added to the politician watchlist.
@@ -525,8 +526,10 @@ async def fetch_politician_via_firecrawl(name: str) -> List[Dict]:
                     "url": url,
                     "formats": ["markdown"],
                     "waitFor": 8000,
-                    "proxy": "stealth",
+                    "proxy": "enhanced",
                     "location": {"country": "US"},
+                    "onlyMainContent": False,   # v2 default True could drop the trade table
+                    "maxAge": 0,                # v2 default serves a 2-day-old cache; we cache ourselves
                 },
             )
             r.raise_for_status()
