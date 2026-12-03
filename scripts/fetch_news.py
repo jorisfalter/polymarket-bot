@@ -12,6 +12,8 @@ QUERIES = [
     "war escalation OR sanctions OR \"capital controls\" when:1d",
     # 2026-12-03: the NSA post-quantum advisory (BTC -7%) was missed: no tech/security query
     "encryption OR quantum OR \"exchange hack\" OR exploit OR \"zero-day\" when:1d",
+    # 2026-12-03 (Joris): commodities are tradable on HL (gold, silver, copper, natgas, oil)
+    "gold OR silver OR copper OR \"natural gas\" OR \"commodity prices\" OR \"metals rally\" when:1d",
     "nvidia OR openai OR anthropic OR \"AI chips\" OR semiconductor when:1d",
 ]
 

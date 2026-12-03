@@ -39,10 +39,13 @@ ACCOUNTS = {
     # macro / policy
     "federalreserve": "Fed", "USTreasury": "Treasury", "realDonaldTrump": "Trump", "WhiteHouse": "White House",
     "SECGov": "SEC",
+    # commodities (Joris 3/12: oil, gold, silver are tradable on HL xyz at 20-25x)
+    "OPECSecretariat": "OPEC", "JavierBlas": "Bloomberg commodities columnist",
+    "Amena__Bakr": "OPEC+ reporter (Kpler)", "EIAgov": "US energy statistics (EIA)",
 }
 
-PROMPT = """You screen tweets for a trader who trades crypto (BTC, ETH, SOL, alts), US stocks and
-Polymarket event markets, often within minutes of news. Context today: on 2026-12-03 the NSA advised an
+PROMPT = """You screen tweets for a trader who trades crypto (BTC, ETH, SOL, alts), US stocks,
+commodities (oil WTI/Brent, gold, silver, copper, natgas) and Polymarket event markets, often within minutes of news. Context today: on 2026-12-03 the NSA advised an
 immediate move to post-quantum cryptography after AI labs disclosed attacks on RSA/elliptic-curve
 crypto; Cloudflare's CEO said "assume anything that uses RSA or ECC" is affected; BTC fell 12%.
 
