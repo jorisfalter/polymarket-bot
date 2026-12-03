@@ -76,6 +76,8 @@ def _fetch(since: int) -> List[Dict]:
     names = list(ACCOUNTS)
     out = []
     for i in range(0, len(names), 15):
+        if i:
+            time.sleep(6)  # free tier: ~1 request per 5 s (429 otherwise)
         q = " OR ".join(f"from:{a}" for a in names[i:i + 15])
         cursor = None
         for _ in range(3):  # at most 60 new tweets per chunk per minute
