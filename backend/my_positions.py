@@ -89,7 +89,8 @@ def _ms(ts: str) -> int:
 
 def get_closed_trades() -> Dict:
     """Closed manual trades with their price path (1m), stop path and fills, for looking back."""
-    if time.time() - _closed["t"] < 120 and _closed["data"]:
+    mtime = MANUAL.stat().st_mtime if MANUAL.exists() else 0
+    if time.time() - _closed["t"] < 120 and _closed["data"] and _closed.get("mtime") == mtime:
         return _closed["data"]
     try:
         rows = [json.loads(l) for l in MANUAL.read_text().splitlines() if l.strip()]
@@ -125,5 +126,5 @@ def get_closed_trades() -> Dict:
             t["candles"] = [[x["t"], float(x["h"]), float(x["l"]), float(x["c"])] for x in k]
             out.append(t)
     data = {"trades": out[::-1]}
-    _closed.update(t=time.time(), data=data)
+    _closed.update(t=time.time(), data=data, mtime=mtime)
     return data
