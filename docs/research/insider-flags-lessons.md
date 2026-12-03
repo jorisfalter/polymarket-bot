@@ -39,6 +39,8 @@ veranderd is. De ruwe data staat in `data/hl_insider.jsonl` en `data/pm_insider.
 
 Nieuwe lessen hier bijschrijven als een vlag of trade afloopt, met wat er in de code veranderde.
 
+| 3/12 | **2e handmatige BTC-short** op de melding "BTC < $52k", $200 margin 10x @51.608 | **−$30,75** (stop 2,5% geraakt na 4 min, uit @52.355) | Na −14% op één dag niet op de doorbraak zelf instappen: de bodem (51.072) lag 1% lager en de opleving kwam meteen. Volgende keer: wachten op een opleving en die shorten, stop 3,5-4%. Dagtotaal handmatig: +$89,63. |
+
 ## Lek-check post-quantum-nieuws (2026-12-03)
 
 Vraag van Joris: BTC daalt al 1,5 maand (≈$87k half oktober → $53k), lekte het ECC-nieuws eerder uit?
