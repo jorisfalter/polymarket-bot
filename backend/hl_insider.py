@@ -313,7 +313,12 @@ async def _alert(rec: Dict):
         coin = rec["coin"]
         new = "🆕 <b>Nieuwe markt</b> (minder dan 7 dagen genoteerd)\n" if rec.get("new_market") else ""
         heads = await _news(coin)
-        news = (f"📰 <b>Nieuws {_esc(heads[0])} (24u)</b>:\n" + "".join(f"• {_esc(h[:120])}\n" for h in heads[1:])
+        # Joris 4/12 (AMD): three headlines looked like "there is news"; they are just the latest
+        # Google News hits for the name. Label them as context; the sentinel judges the link and
+        # only sends its own Telegram when the news explains the trade.
+        news = (f"📰 <i>Laatste koppen over {_esc(heads[0])} (automatisch, 24u; geen oordeel)</i>:\n"
+                + "".join(f"• {_esc(h[:120])}\n" for h in heads[1:])
+                + "🔎 Sentinel checkt het verband; alleen een bericht als het nieuws de trade verklaart.\n"
                 if len(heads) > 1 else "📰 geen nieuws gevonden (24u)\n")
         msg = (f"🕵️ <b>Hyperliquid: verse wallet, grote positie</b>\n{new}"
                f"<b>{_esc(coin)}</b> {rec['side'].upper()} ${rec['position_usd']:,} "
