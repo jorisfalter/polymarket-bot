@@ -159,6 +159,9 @@ def check_price_alerts():
         return
     import httpx
     mids = httpx.post("https://api.hyperliquid.xyz/info", json={"type": "allMids"}, timeout=10).json()
+    for dex in {a["coin"].split(":")[0] for a in pending if ":" in a["coin"]}:  # HIP-3, e.g. xyz:NET
+        mids.update(httpx.post("https://api.hyperliquid.xyz/info", json={"type": "allMids", "dex": dex},
+                               timeout=10).json())
     changed = False
     for a in pending:
         px = float(mids.get(a["coin"], 0) or 0)
