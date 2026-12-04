@@ -115,8 +115,19 @@ def main():
         sent_now = 0
         first_news = not st.get("news_init")
         st["news_init"] = True
-        for h in re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", t):
-            h = html.unescape(h)
+        from email.utils import parsedate_to_datetime
+        for it in re.findall(r"<item>(.*?)</item>", t, re.S):
+            mt = re.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", it)
+            if not mt:
+                continue
+            h = html.unescape(mt.group(1))
+            # 4/12: Google re-surfaced the NSA joint statement of 2/12 as "new" -> only items < 6 h old
+            mp = re.search(r"<pubDate>(.*?)</pubDate>", it)
+            try:
+                if mp and time.time() - parsedate_to_datetime(mp.group(1)).timestamp() > 6 * 3600:
+                    continue
+            except Exception:
+                pass
             key = h.lower()[:90]
             if "google news" in key or key in seen:
                 continue
