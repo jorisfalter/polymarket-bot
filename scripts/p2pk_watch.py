@@ -25,52 +25,94 @@ def _get(url):
     return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15).read())
 
 
+SUMMARY_EVERY_H = 6   # Joris 4/12: "1 keer per zes uur"; immediate Telegram only when coins move ON
+
+
+def _tg(msg: str):
+    subprocess.run(["python3", "/opt/polymarket-insider/scripts/send_telegram.py", msg], timeout=30)
+
+
+def _track(st: dict, rows) -> None:
+    """Record each new spend: BTC, origin year, destination addresses (>= 1 BTC) to watch for onward moves."""
+    pend = st.setdefault("pending", {"n": 0, "btc": 0.0, "years": [], "first": None, "last": None})
+    watch = st.setdefault("watch", {})
+    for r in rows:
+        pend["n"] += 1
+        pend["btc"] += float(r.btc)
+        pend["first"] = pend["first"] or r.ts.isoformat()
+        pend["last"] = r.ts.isoformat()
+        try:
+            t = _get(f"https://mempool.space/api/tx/{r.hash}")
+            for i in t["vin"]:
+                if i["prevout"]["scriptpubkey_type"] == "p2pk":
+                    bt = _get(f"https://mempool.space/api/tx/{i['txid']}/status").get("block_time")
+                    if bt:
+                        y = datetime.fromtimestamp(bt, timezone.utc).year
+                        if y not in pend["years"]:
+                            pend["years"].append(y)
+            for o in t["vout"]:
+                if o.get("scriptpubkey_address") and o["value"] >= 1e8:
+                    watch[o["scriptpubkey_address"]] = {"btc": o["value"] / 1e8, "from": r.hash}
+        except Exception as e:
+            print(f"mempool lookup failed {r.hash[:12]}: {e}")
+
+
+def _onward(st: dict) -> None:
+    """Destination addresses that spend again = the coins move on (possible sale). Telegram at once."""
+    watch = st.get("watch", {})
+    moved = []
+    for a, w in list(watch.items()):
+        try:
+            d = _get(f"https://mempool.space/api/address/{a}")
+        except Exception:
+            continue
+        if d["chain_stats"]["spent_txo_count"] + d["mempool_stats"]["spent_txo_count"] > 0:
+            moved.append((a, w))
+            st.setdefault("moved_on", {})[a] = w
+            del watch[a]
+    if moved:
+        btc = sum(w["btc"] for _, w in moved)
+        _tg(f"🚨 <b>Verhuisde oude bitcoin gaat verder</b>: {len(moved)} adres(sen), <b>{btc:,.0f} BTC</b> "
+            f"wordt nu doorgestuurd vanaf het nieuwe adres. Dit kan een verkoop zijn (check of het naar een beurs gaat).\n"
+            + "\n".join(f"https://mempool.space/address/{a}" for a, _ in moved[:5]))
+
+
+def _summary(st: dict) -> None:
+    now = datetime.now(timezone.utc)
+    last = st.get("summary_at")
+    if last and (now - datetime.fromisoformat(last)).total_seconds() < SUMMARY_EVERY_H * 3600 - 300:
+        return
+    st["summary_at"] = now.isoformat()
+    pend = st.get("pending") or {}
+    if not pend.get("n"):
+        return
+    try:
+        px = _get("https://mempool.space/api/v1/prices")["USD"]
+    except Exception:
+        px = 0
+    yrs = ", ".join(str(y) for y in sorted(pend["years"])) or "2009-2012"
+    tot = len(st["seen"])
+    _tg(f"⛏️ <b>Oude bitcoin, laatste {SUMMARY_EVERY_H} uur</b>: {pend['n']} munten, <b>{pend['btc']:,.0f} BTC</b>"
+        f"{f' (~${pend["btc"] * px / 1e6:,.0f}M)' if px else ''} verhuisd "
+        f"({pend['first'][11:16]}–{pend['last'][11:16]} UTC), mijnbeloningen uit {yrs}.\n"
+        f"Alle naar nieuwe eigen adressen; tot nu toe is daar <b>{len(st.get('moved_on', {}))}</b> van doorgestuurd. "
+        f"Verhuizen is geen verkopen. Totaal sinds 3/12: {tot} munten.")
+    st["pending"] = {"n": 0, "btc": 0.0, "years": [], "first": None, "last": None}
+
+
 def main():
     st = json.loads(STATE.read_text()) if STATE.exists() else {"seen": []}
-    rows = [r for r in bq_guard.run(Q, 'p2pk_watch') if r.hash not in st["seen"]]
+    try:
+        rows = [r for r in bq_guard.run(Q, 'p2pk_watch') if r.hash not in st["seen"]]
+    except Exception as e:  # quota/budget: still check onward moves (free, mempool.space)
+        print(f"bigquery skipped: {e}")
+        rows = []
     if rows:
-        btc = sum(float(r.btc) for r in rows)
-        # where did the coins come from and where did they go (mempool.space, free)
-        years, dest = set(), set()
-        for r in rows[:10]:
-            try:
-                t = _get(f"https://mempool.space/api/tx/{r.hash}")
-                for i in t["vin"]:
-                    if i["prevout"]["scriptpubkey_type"] == "p2pk":
-                        bt = _get(f"https://mempool.space/api/tx/{i['txid']}/status").get("block_time")
-                        if bt:
-                            years.add(datetime.fromtimestamp(bt, timezone.utc).year)
-                dest |= {o["scriptpubkey_type"] for o in t["vout"]}
-            except Exception:
-                pass
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        tot = st.setdefault("days", {}).get(day, [0, 0])
-        tot = [tot[0] + len(rows), tot[1] + btc]
-        st["days"] = {day: tot}
-        try:
-            px = _get("https://mempool.space/api/v1/prices")["USD"]
-        except Exception:
-            px = 0
-        yrs = "–".join(str(y) for y in sorted(years)[::max(1, len(years) - 1)]) if years else "2009-2012"
-        to_beurs = "één nieuw adres per munt" if len(dest) == 1 and dest <= {"v0_p2wsh", "v0_p2wpkh", "v1_p2tr"} else "zie link"
-        msg = (f"⛏️ <b>Oude bitcoin wordt verplaatst</b>\n"
-               f"{len(rows)} munt(en), samen <b>{btc:,.0f} BTC</b>{f' (~${btc * px / 1e6:,.1f}M)' if px else ''}, "
-               f"verplaatst tussen {rows[0].ts:%H:%M} en {rows[-1].ts:%H:%M} UTC.\n"
-               f"Het zijn mijnbeloningen uit <b>{yrs}</b> die nooit bewogen hadden. Bij zulke oude munten staat de "
-               f"publieke sleutel open op de blockchain: wie ECC kan kraken, kan ze stelen.\n"
-               f"Bestemming: {to_beurs}. Dat lijkt op een eigenaar die zijn munten in veiligheid brengt; "
-               f"diefstal ziet er meestal anders uit (doorsturen naar een beurs, opsplitsen).\n"
-               f"Vandaag tot nu: {tot[0]} munten, {tot[1]:,.0f} BTC.\n"
-               f"https://mempool.space/tx/{rows[-1].hash}")
-        subprocess.run(["python3", "/opt/polymarket-insider/scripts/send_telegram.py", msg], timeout=30)
+        _track(st, rows)
         st["seen"] = (st["seen"] + [r.hash for r in rows])[-2000:]
-        STATE.write_text(json.dumps(st))  # before the trigger write: 3/12 a PermissionError there lost the seen-list
-        try:  # the file is owned by root (written from the container); the host sentinel still sees the Telegram
-            with TRIG.open("a") as f:
-                f.write(json.dumps({"ts": rows[-1].ts.isoformat(), "source": "onchain", "pattern": "p2pk_spend",
-                                    "text": msg}) + "\n")
-        except OSError as e:
-            print(f"trigger write failed: {e}")
+        STATE.write_text(json.dumps(st))
+    _onward(st)
+    _summary(st)
     STATE.write_text(json.dumps(st))
 
 
