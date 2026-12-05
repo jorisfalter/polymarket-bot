@@ -173,7 +173,7 @@ async def _credit_watch(st: Dict, err: Optional[str] = None):
         st.pop("err_since", None)
     stuck = err and now - st["err_since"] >= 1200
     level = "dead" if stuck or credits == 0 else "low" if credits is not None and credits < LOW_CREDITS else "ok"
-    if err and not stuck and st.get("credit_level") != "dead":
+    if err and not stuck:
         return  # short outage: keep the current level, say nothing
     if level != st.get("credit_level", "ok"):
         if level == "dead":
