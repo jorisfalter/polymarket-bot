@@ -165,7 +165,16 @@ async def _credit_watch(st: Dict, err: Optional[str] = None):
     except Exception:
         credits = None
     st["credits"] = credits
-    level = "dead" if err or credits == 0 else "low" if credits is not None and credits < LOW_CREDITS else "ok"
+    # 5/12: twitterapi.io gives short 503/429 spells; each one flipped dead -> ok -> dead and sent
+    # two Telegrams. Only "dead" after 20 min of continuous errors (or no credits left).
+    if err:
+        st.setdefault("err_since", now)
+    else:
+        st.pop("err_since", None)
+    stuck = err and now - st["err_since"] >= 1200
+    level = "dead" if stuck or credits == 0 else "low" if credits is not None and credits < LOW_CREDITS else "ok"
+    if err and not stuck and st.get("credit_level") != "dead":
+        return  # short outage: keep the current level, say nothing
     if level != st.get("credit_level", "ok"):
         if level == "dead":
             msg = (f"⚠️ <b>X-monitor ligt stil</b>: twitterapi.io geeft fouten of heeft geen tegoed meer "
