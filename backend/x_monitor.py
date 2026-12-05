@@ -48,7 +48,7 @@ ACCOUNTS = {
 }
 # cryptography story: lower Telegram bar for tracked accounts, plus a search for viral tweets by anyone
 CRYPTO_RE = re.compile(r"quantum|ecdsa|secp256k1|elliptic|\becc\b|\brsa\b|cryptograph|encryption|schnorr|satoshi", re.I)
-CRYPTO_ALERT = 5
+CRYPTO_ALERT = 7   # 5/12: was 5; 35 tweets/day reached Telegram (15 Adam Back replies)
 VIRAL_Q = ('(quantum OR ECDSA OR secp256k1 OR "post-quantum" OR cryptography OR "elliptic curve" OR RSA) '
            '(bitcoin OR crypto OR NSA OR broken OR cracked OR encryption) min_faves:3000')
 VIRAL_EVERY = 900   # s; window of 3 h, tweets reported once
@@ -266,7 +266,15 @@ async def run_cycle():
                 with TRIGGERS.open("a") as g:
                     g.write(json.dumps({"ts": rec["ts"], "source": "x", "pattern": "tweet",
                                         "text": f"TWEET @{rec['user']} (score {score}): {t['text'][:500]}"}) + "\n")
-            if score >= (CRYPTO_ALERT if CRYPTO_RE.search(t["text"]) else ALERT_SCORE):
+            need = CRYPTO_ALERT if CRYPTO_RE.search(t["text"]) else ALERT_SCORE
+            if t.get("inReplyToUsername"):
+                need = max(need, 8)  # replies are commentary; only very strong ones
+            last = st.setdefault("tg_last", {})
+            if score >= need and score < 9 and now - last.get(rec["user"], 0) < 2 * 3600:
+                continue  # one Telegram per account per 2 h unless score >= 9
+            if score >= need:
+                last[rec["user"]] = now
+                STATE.write_text(json.dumps(st))
                 arrow = {"down": "📉", "up": "📈", "mixed": "↕️"}.get(v.get("direction"), "")
                 msg = (f"🐦 <b>@{_esc(rec['user'])}</b> ({_esc(ACCOUNTS.get(rec['user'], ''))}) · score <b>{score}/10</b> "
                        f"{arrow} {_esc(', '.join(v.get('assets') or []))}\n"

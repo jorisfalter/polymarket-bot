@@ -25,7 +25,7 @@ def _get(url):
     return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15).read())
 
 
-SUMMARY_EVERY_H = 6   # Joris 4/12: "1 keer per zes uur"; immediate Telegram only when coins move ON
+SUMMARY_EVERY_H = 24  # Joris 4/12: 6 h; 5/12 "te veel kaf" -> daily; immediate Telegram only when coins move ON
 
 
 def _tg(msg: str):
