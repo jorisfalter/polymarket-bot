@@ -482,6 +482,13 @@ async def weekly_summary():
             msg += "\n<b>Hyperliquid-vlaggen deze week</b>\n" + "\n".join(hl) + "\n"
     except Exception as e:
         logger.warning(f"pm_insider: hl weekly lines failed: {e}")
+    try:
+        from .funding_short import weekly_lines as fs_lines
+        fs = fs_lines()
+        if fs:
+            msg += "\n<b>Papier: short hoogste funding (HL-aandelen)</b>\n" + "\n".join(fs) + "\n"
+    except Exception as e:
+        logger.warning(f"pm_insider: funding_short lines failed: {e}")
     msg += "\n<i>Live-meldingen staan uit; details op /hyperliquid.</i>"
     try:
         from .integrations import send_telegram

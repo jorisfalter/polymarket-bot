@@ -607,6 +607,10 @@ async def lifespan(app: FastAPI):
                       id='pm_insider_outcomes_job', max_instances=1, coalesce=True)
     scheduler.add_job(pm_chain_insider.weekly_summary, 'cron', day_of_week='fri', hour=16, minute=0,
                       id='pm_insider_weekly_job', max_instances=1, coalesce=True)
+    # paper: weekly short of the highest-funding HL stock perps (docs/research/hl-short-friction.md)
+    from . import funding_short
+    scheduler.add_job(funding_short.run_cycle, 'cron', day_of_week='mon', hour=0, minute=10,
+                      id='funding_short_job', max_instances=1, coalesce=True)
     from . import x_monitor as _xm
     scheduler.add_job(_xm.run_cycle, 'interval', seconds=60, id='x_monitor_job',
                       max_instances=1, coalesce=True)
