@@ -23,17 +23,17 @@ from typing import Dict, List, Optional
 
 from loguru import logger
 
-LEG_USD = 11.0          # Hyperliquid minimum order value is $10
+LEG_USD = 25.0          # Joris 5/12 "ok doen": $11 -> $25 per leg, still 1 open (HL minimum order $10)
 LEVERAGE = 2
 STOP_PCT = 20.0
-MIN_EQUITY_USD = 15.0
+MIN_EQUITY_USD = 40.0
 ENTRY_WINDOW_MS = 10 * 60_000  # only mirror paper entries made in the last 10 min
-MAX_LEG_USD = 16.0      # coarse size steps (e.g. ZEC) could overshoot LEG_USD: skip instead
+MAX_LEG_USD = 35.0      # coarse size steps (e.g. ZEC) could overshoot LEG_USD: skip instead
 SLIPPAGE = 0.02         # entry IoC limit
 HTTP_TIMEOUT = 15        # SDK default is no timeout: one hung socket would block every cycle
 EXIT_SLIPPAGE = 0.05    # exits must fill; retried every cycle until flat
 # Liquidation: at 2x isolated on a 3x-max coin the short liquidates around +28%; the stop
-# triggers at +20%, so a gap past it loses at most the leg margin (~$5.50).
+# triggers at +20%, so a gap past it loses at most the leg margin (~$12.50).
 
 
 # warnings for Telegram that have no journal record (stuck exit, failed step); drained by
