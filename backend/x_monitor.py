@@ -165,13 +165,11 @@ async def _credit_watch(st: Dict, err: Optional[str] = None):
     except Exception:
         credits = None
     st["credits"] = credits
-    # 5/12: twitterapi.io gives short 503/429 spells; each one flipped dead -> ok -> dead and sent
-    # two Telegrams. Only "dead" after 20 min of continuous errors (or no credits left).
-    if err:
-        st.setdefault("err_since", now)
-    else:
-        st.pop("err_since", None)
-    stuck = err and now - st["err_since"] >= 1200
+    # 5/12: twitterapi.io gives 503 spells on advanced_search, mixed with good fetches. "err_since" was
+    # only cleared on the 15-min throttled path, so it never cleared and flipped dead/ok all day (6/12).
+    # Now: "dead" only if no fetch at all succeeded for 60 min (last_ok is set on every good fetch).
+    st.pop("err_since", None)
+    stuck = bool(err) and now - st.setdefault("last_ok", now) >= 3600
     level = "dead" if stuck or credits == 0 else "low" if credits is not None and credits < LOW_CREDITS else "ok"
     if err and not stuck:
         return  # short outage: keep the current level, say nothing
@@ -241,6 +239,7 @@ async def run_cycle():
         await _credit_watch(st, str(e))
         STATE.write_text(json.dumps(st))
         return
+    st["last_ok"] = now
     await _credit_watch(st)
     if now - st.get("viral_checked", 0) >= VIRAL_EVERY:
         st["viral_checked"] = now
