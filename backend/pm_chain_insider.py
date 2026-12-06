@@ -225,6 +225,14 @@ def _trigger_sentinel(rec: Dict):
         logger.warning(f"pm_insider: sentinel trigger failed: {e}")
 
 
+def _is_gambler(rec: Dict) -> bool:
+    """Joris 6/12 ("aliens" $1k at 1.75c, 585x): wallets whose history is mostly 5-min crypto
+    'Up or Down' bets have tiny usual stakes, so any normal bet looks 'concentrated'. Journal only.
+    Kept: RSA-2048 (3/31 up-down), Fed bets (7/13, 7/17). Dropped: aliens (177/287), Jensen (81/92)."""
+    m = rec.get("markets") or []
+    return len(m) >= 10 and sum("Up or Down" in x for x in m) / len(m) >= 0.6
+
+
 async def _alert_conc(rec: Dict):
     try:
         from .integrations import send_telegram
@@ -314,7 +322,7 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     logger.warning(f"pm_insider FLAG {m['question'][:60]} {m['outcome']} ${usd:,.0f} wallet {w['age_days']}d")
     if pattern == "fresh_wallet":
         await _alert(rec)
-    elif conc >= CONC_TG_MIN and usd >= CONC_TG_MIN_USD:
+    elif conc >= CONC_TG_MIN and usd >= CONC_TG_MIN_USD and not _is_gambler(rec):
         await _alert_conc(rec)
     _trigger_sentinel(rec)
 
