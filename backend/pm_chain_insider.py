@@ -497,6 +497,20 @@ async def weekly_summary():
             msg += "\n<b>Papier: short hoogste funding (HL-aandelen)</b>\n" + "\n".join(fs) + "\n"
     except Exception as e:
         logger.warning(f"pm_insider: funding_short lines failed: {e}")
+    try:  # edge scout (Joris 7/12): ideas found this week, test-worthy first
+        import json as _j
+        from datetime import timedelta
+        cut = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        ideas = [_j.loads(l) for l in (Path(__file__).resolve().parent.parent / "data" / "edge_ideas.jsonl")
+                 .read_text().splitlines() if l.strip()]
+        ideas = sorted([i for i in ideas if i.get("ts", "") >= cut and i.get("verdict") != "skip"],
+                       key=lambda i: -(i.get("score") or 0))[:5]
+        if ideas:
+            msg += "\n<b>Nieuwe edge-ideeën (scout)</b>\n" + "\n".join(
+                f"• [{i.get('verdict')} {i.get('score')}] {_esc(i.get('title', ''))}: {_esc(i.get('first_test', ''))[:160]}"
+                for i in ideas) + "\n"
+    except Exception as e:
+        logger.warning(f"pm_insider: edge ideas lines failed: {e}")
     msg += "\n<i>Live-meldingen staan uit; details op /hyperliquid.</i>"
     try:
         from .integrations import send_telegram
