@@ -12,6 +12,6 @@ OUT=$(claude -p "$(cat scripts/edge_scout.md)
 
 Today is $(date -u +%F)." \
   --model sonnet --max-turns 40 \
-  --allowedTools "Bash(sudo reddit-read:*)" "Bash(python3 scripts/send_telegram.py:*)" "Bash(tail:*)" "Bash(cat:*)" "Bash(ls:*)" Read Glob Grep WebSearch WebFetch "Edit(data/edge_ideas.jsonl)" "Write(data/edge_ideas.jsonl)" "Bash(echo:*)" 2>&1)
+  --allowedTools "Bash(sudo reddit-read:*)" "Bash(python3 scripts/send_telegram.py:*)" "Bash(tail:*)" "Bash(cat:*)" "Bash(ls:*)" Read Glob Grep WebSearch WebFetch "Bash(python3 scripts/edge_append.py:*)" 2>&1)
 CODE=$?
 { echo "=== $(date -u +%FT%TZ) exit=$CODE"; echo "$OUT" | tail -20; } >> "$LOG"

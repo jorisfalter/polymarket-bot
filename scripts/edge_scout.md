@@ -25,7 +25,7 @@ listed below. Never wait for user input.
   strategy", "prediction market cross-venue arbitrage Kalshi Polymarket", "crypto funding rate
   arbitrage 2026", "pre-IPO perp pricing", "IBKR box spread / margin carry", "event-driven arbitrage new",
   "hyperliquid vault strategy", "token unlock short", "index rebalance crypto".
-- Reddit (read-only, shared rate limit, keep it small): `sudo reddit-read <sub> top --t day --limit 15`
+- Reddit (read-only, shared rate limit, keep it small; do at least 2 reads per run): `sudo reddit-read <sub> top --t day --limit 15`
   for 2-4 of: hyperliquid, algotrading, quant, interactivebrokers, options, CryptoCurrency, Polymarket;
   open the comments of at most 2 promising posts with `sudo reddit-read comments <url>`.
 - Hyperliquid itself: new HIP-3 dexes/markets or fee/funding changes are often an edge for a few weeks.
@@ -39,8 +39,10 @@ listed below. Never wait for user input.
 4. Rough size: expected % per trade/week and frequency. Tail risk (liquidation, depeg, oracle).
 
 ## Output
-- Append ONE JSON line per new candidate (max 3 per day) to `data/edge_ideas.jsonl`:
-  {"ts": "<UTC ISO>", "title": "...", "venue": "...", "mechanism": "...", "source": "<url>",
+- Append ONE record per new candidate (max 3 per day), ONLY via the helper (never write the file directly,
+  that would erase earlier days):
+  `python3 scripts/edge_append.py '<json>'` (single quotes outside, no apostrophes inside), JSON:
+  {"title": "...", "venue": "...", "mechanism": "...", "source": "<url>",
    "first_test": "...", "est_edge": "...", "risks": "...", "verdict": "test" | "watch" | "skip",
    "score": 0-10}
   Use `test` only when 1-3 all pass and it is not a variant of something known. `score` >= 8 means
