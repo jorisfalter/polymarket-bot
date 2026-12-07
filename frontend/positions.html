@@ -46,6 +46,12 @@
         .ranges button { font-size: 11px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--border-color);
                          background: transparent; color: var(--text-secondary); cursor: pointer; }
         .ranges button.on { background: var(--accent-secondary); color: #fff; border-color: var(--accent-secondary); }
+        .tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid var(--border-color); }
+        .tabs button { font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; border: none; background: transparent;
+                       color: var(--text-secondary); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+        .tabs button.on { color: var(--text-primary); border-bottom-color: var(--accent-secondary); }
+        .tabs .n { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-left: 4px; }
+        .pane[hidden] { display: none; }
     </style>
 </head>
 <body>
@@ -60,9 +66,12 @@
         <div class="stat"><div class="v" id="s-margin">--</div><div class="l">Ingezet (margin)</div></div>
         <div class="stat"><div class="v" id="s-btc">--</div><div class="l">BTC</div></div>
     </div>
-    <div id="cards"></div>
-    <h2 style="font-size:15px;color:var(--text-secondary);margin:24px 0 10px">📜 Gesloten trades</h2>
-    <div id="closed"><div class="card muted">laden…</div></div>
+    <div class="tabs">
+        <button id="t-open" class="on" onclick="tab('open')">📍 Open<span class="n" id="n-open"></span></button>
+        <button id="t-closed" onclick="tab('closed')">📜 Gesloten<span class="n" id="n-closed"></span></button>
+    </div>
+    <div class="pane" id="p-open"><div id="cards"></div></div>
+    <div class="pane" id="p-closed" hidden><div id="closed"><div class="card muted">laden…</div></div></div>
     <p class="muted" style="font-size:11px">Hyperliquid bot-account <span id="acct"></span>. Ververst elke 5 s. Stops staan op de beurs zelf.</p>
 </div>
 <script>
@@ -198,6 +207,7 @@ async function load() {
         document.getElementById('s-btc').textContent = '$' + f(d.btc, 0);
         document.getElementById('acct').textContent = d.account.slice(0, 6) + '…' + d.account.slice(-4);
         await Promise.all(d.positions.map(p => fetchCandles(p.coin)));
+        document.getElementById('n-open').textContent = d.positions.length;
         document.getElementById('cards').innerHTML = d.positions.length
             ? d.positions.sort((a, b) => b.value - a.value).map(card).join('')
             : '<div class="card muted">Geen open posities.</div>';
@@ -256,6 +266,7 @@ function closedSvg(t) {
 async function loadClosed() {
     try {
         const d = await (await fetch('/api/my-positions/closed', {credentials: 'same-origin'})).json();
+        document.getElementById('n-closed').textContent = d.trades.length;
         document.getElementById('closed').innerHTML = d.trades.length ? d.trades.map(t => {
             const dur = Math.round(((t.exit_ms || t.end_ms) - t.open_ms) / 60000);
             const move = t.exit ? (t.side === 'short' ? t.entry - t.exit : t.exit - t.entry) : null;
@@ -274,6 +285,14 @@ async function loadClosed() {
     } catch (e) { console.error(e); }
 }
 
+function tab(t) {
+    for (const x of ['open', 'closed']) {
+        document.getElementById('p-' + x).hidden = x !== t;
+        document.getElementById('t-' + x).className = x === t ? 'on' : '';
+    }
+    history.replaceState(null, '', t === 'closed' ? '#gesloten' : '#');
+}
+if (location.hash === '#gesloten') tab('closed');
 load(); setInterval(load, 5000);
 loadClosed(); setInterval(loadClosed, 30000);
 </script>
