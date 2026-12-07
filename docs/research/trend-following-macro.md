@@ -24,3 +24,7 @@ haalt deze simpele versie niet (+4%).
 betalen op longs (meestal positief), ontvangen op shorts. ETF-proxies ≠ HL-perps (fondskosten,
 roll in USO/UNG). Volgende stap als Joris wil: papieren lane met maandelijkse herbalancering op de
 HL-markten zelf.
+
+## Besluit 2026-12-07
+
+Joris: "nee, laat maar rusten, gewoon documenteren". Geen papieren lane en geen live-strategie. Heropenen kan als er meer kapitaal is: bij ~$333 komt dat neer op ~$20 per positie, en dan wegen de funding en de minimale ordergrootte te zwaar. Script en resultaten blijven staan als referentie.
