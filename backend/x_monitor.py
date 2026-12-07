@@ -45,6 +45,8 @@ ACCOUNTS = {
     # cryptography authorities/experts (Joris 3/12: "nieuws van de NSA of andere instanties ... gelijk horen")
     "NIST": "NIST (post-quantum standards)", "BSI_Bund": "German cyber agency BSI",
     "matthew_d_green": "cryptographer (Johns Hopkins)", "adam3us": "Blockstream CEO (Bitcoin)",
+    # social-arbitrage stock picks (Joris 7/12; the Dumb Money Discord only relays these tweets)
+    "ChrisCamillo": "Chris Camillo (Dumb Money, social-arbitrage stock picker)", "DumbMoneyTV": "Dumb Money (Camillo)",
 }
 # cryptography story: lower Telegram bar for tracked accounts, plus a search for viral tweets by anyone
 CRYPTO_RE = re.compile(r"quantum|ecdsa|secp256k1|elliptic|\becc\b|\brsa\b|cryptograph|encryption|schnorr|satoshi", re.I)
