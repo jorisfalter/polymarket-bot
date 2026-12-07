@@ -264,6 +264,10 @@ RESEARCH_SUBREDDITS = [
     "options",               # flow-aware traders
     "CryptoCurrency",        # crypto general
     "ethfinance",            # ETH-specific DD
+    # added 2026-12-07 (Joris: "andere communities over finance en investing"); also archived
+    # by backend/reddit_archive.py for a later mention-spike backtest
+    "StockMarket", "pennystocks", "smallstreetbets", "shortsqueeze", "Daytrading",
+    "ValueInvesting", "thetagang", "Polymarket", "quant",  # r/hyperliquid: 404
 ]
 
 
