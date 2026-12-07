@@ -249,6 +249,9 @@ def _telegram_worthy(coin: str) -> bool:
 
 MIN_TG_DEPOSIT = 50_000
 MAX_TG_LEVERAGE = 5
+# Joris 7/12 ("ok doen"): the $5.1M ANT short (10x) was filtered out. >= $1M on a HIP-3 market
+# (stocks, pre-IPO, and also macro) always goes out; main-dex crypto stays journal-only.
+HUGE_TG_USD = 1_000_000
 
 _name_cache: Dict[str, Optional[str]] = {}
 SENTINEL_TRIGGERS = DATA / "sentinel_triggers.jsonl"
@@ -295,13 +298,14 @@ def _trigger_sentinel(rec: Dict, heads: List[str]):
 async def _alert(rec: Dict):
     # Main-dex crypto (ADA, XTEN, ...): journal + page only. Joris 2026-12-01: real inside
     # information on crypto is very rare; the HIP-3 stock/index/pre-IPO markets are the point.
-    if not _telegram_worthy(rec["coin"]):
+    huge = rec["position_usd"] >= HUGE_TG_USD and ":" in rec["coin"]  # HIP-3 only
+    if not huge and not _telegram_worthy(rec["coin"]):
         return
     # Joris 5/12 "te veel kaf": 18 Telegrams in 3 days, none looked like inside information.
     # Lesson BE/PANW/AMD: small deposit + 8-10x leverage = gambler. Telegram only for a deposit
     # >= $50k at <= 5x (position / account value); the rest stays in the journal + Friday summary.
     lev = rec["position_usd"] / max(rec.get("account_value") or 0, 1)
-    if rec.get("deposits_usd", 0) < MIN_TG_DEPOSIT or lev > MAX_TG_LEVERAGE:
+    if not huge and (rec.get("deposits_usd", 0) < MIN_TG_DEPOSIT or lev > MAX_TG_LEVERAGE):
         return
     today = rec["ts"][:10]
     # count only flags that could have gone out: crypto/macro flags used to eat the cap

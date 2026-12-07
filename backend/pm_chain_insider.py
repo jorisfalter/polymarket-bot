@@ -248,9 +248,20 @@ async def _alert_conc(rec: Dict):
         logger.warning(f"pm_insider: telegram failed: {e}")
 
 
+# Joris 7/12 ("ok doen"): live off missed the big ones ($75.7k Russia-EU NO, $33k Jensen NO).
+# Fresh wallet with >= $25k on one non-sport outcome goes to Telegram again, max 3 per day.
+BIG_TG_USD = 25_000
+BIG_TG_PER_DAY = 3
+
+
 async def _alert(rec: Dict):
     if not TELEGRAM_LIVE:
-        return
+        if rec.get("pattern", "fresh_wallet") != "fresh_wallet" or rec["usd"] < BIG_TG_USD:
+            return
+        today = rec["ts"][:10]
+        if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern", "fresh_wallet") == "fresh_wallet"
+               and r["ts"][:10] == today and r["usd"] >= BIG_TG_USD) > BIG_TG_PER_DAY:
+            return
     if rec["longshot"] and rec["usd"] < LONGSHOT_TG_MIN_USD:
         return  # journal + page only
     today = rec["ts"][:10]
