@@ -265,7 +265,8 @@ De agent draaide een cyclus elke 15 minuten en verdeelde zijn geld over drie "bo
 | Polymarket market maker (4–13 jun) | kleine limit orders | **−$32** |
 | Binance / IBKR | rails gebouwd, IBKR $23,61 cash, nooit een order | $0 |
 | Hyperliquid live (sinds 30 nov) | ~$330 account; $25 per poot | **+$1,6** op 4 trades (TRB −$0,39, STABLE +$1,81, STRK open +$0,20, MU-copy-short +$0,02) |
-| **Totaal** | nooit meer dan ~$350 tegelijk | **≈ −$52** |
+| Handmatige BTC-shorts (Joris, 3 dec) | $150–274 marge, 10x | **+$39,82** op 4 trades |
+| **Totaal** | nooit meer dan ~$350 tegelijk | **≈ −$12** (eerder stond hier −$52: de shorts van 3/12 ontbraken) |
 
 Kosten van de AI zelf (DeepSeek ~$0,10/dag, Claude-abonnement) niet meegeteld.
 
