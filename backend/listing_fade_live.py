@@ -120,12 +120,20 @@ def _manual_coins() -> set:
     """Coins of Joris' manual positions on this account (2026-12-03: BTC short with trailing stop,
     `manual_trail.py`). The fade bot must never touch them: no orphan flatten, no leverage change,
     no BTC hedge that would net against them (exits use market_close = whole coin position)."""
+    out = set()
     try:
         from .manual_trail import STATE, COIN
         st = json.loads(STATE.read_text())
-        return {COIN} if st.get("active") else set()
+        if st.get("active"):
+            out.add(COIN)
     except Exception:
-        return set()
+        pass
+    try:  # 2026-12-08: open event trades (Joris' JA per trade) are manual too
+        from .event_trader import held_coins
+        out |= held_coins()
+    except Exception:
+        pass
+    return out
 
 
 def _hedge_coin(manual: set) -> Optional[str]:

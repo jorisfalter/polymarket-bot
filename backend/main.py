@@ -536,6 +536,10 @@ async def lifespan(app: FastAPI):
     from . import hl_copy
     scheduler.add_job(hl_copy.run_cycle, 'interval', minutes=2, id='hl_copy_job',
                       max_instances=1, coalesce=True)
+    # Event trader (Joris 2026-12-08): sentinel proposals -> Telegram JA <id> -> HL order with exchange stop
+    from . import event_trader
+    scheduler.add_job(event_trader.run_cycle, 'interval', seconds=10, id='event_trader_job',
+                      max_instances=1, coalesce=True)
     scheduler.add_job(
         run_daily_summary,
         'cron',
@@ -1644,6 +1648,12 @@ async def hl_insider_status():
 async def pm_insider_status():
     from .pm_chain_insider import get_status
     return await asyncio.to_thread(get_status)
+
+
+@app.get("/api/event-trader/status")
+async def event_trader_status():
+    from .event_trader import get_status
+    return get_status()
 
 
 @app.get("/api/hl-copy/status")
