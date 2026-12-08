@@ -36,6 +36,7 @@ docker exec polymarket-insider python -m backend.event_trader propose '{"class":
 |---|---|---|---|
 | `oil_sustained_disruption` | physical oil flow verifiably lost AND staying lost (chokepoint closed, export terminal/pipeline halted for days, production shut in). NOT threats, NOT an attack whose barrels return within days (Abqaiq 2019: −12%) | `xyz:BRENTOIL` or `xyz:CL` | live: Joris answers JA |
 | `btc_monetary_liquidity` | an actual central bank / treasury liquidity OPERATION (facility, buybacks, QE start). Not speeches, not rate-cut hints | `BTC` | live: Joris answers JA |
+| `gold_monetary_liquidity` | the same kind of monetary OPERATION as `btc_monetary_liquidity` (file both). War/geopolitical shocks do NOT qualify for gold: +0.8% on the day, nothing after | `xyz:GOLD` | paper |
 | `oil_supply_return` | flows verifiably restart (Hormuz reopened with tankers moving, export resumed) | `xyz:BRENTOIL` / `xyz:CL` | paper |
 | `crypto_security_shock` | NEW fact that threatens crypto security (published break, exchange hack > $1B). Only the first move: one trade per news event | `BTC` / `ETH` | paper |
 | `company_news_cascade` | company-specific shock likely to bring follow-on news (CEO scandal with probe, fraud, regulator action, accounting failure). Side per your thesis | `xyz:<TICKER>` (must exist on HL xyz) | paper |

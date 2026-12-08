@@ -76,6 +76,11 @@ PLAYBOOK: Dict[str, Dict] = {
         "precedent": "Test van de keten, geen marktvisie (~$15 positie, sluit na ~15 min).",
         "doc": "",
     },
+    "gold_monetary_liquidity": {
+        "live": False, "coins": ["xyz:GOLD"], "side": "long", "hold_days": 10,
+        "precedent": "Goud na een echte geldoperatie (QE, noodfaciliteit, noodrenteverlaging) 2008-2023: n=9, gem. +2,6% in 10 dagen vanaf de eerste slotkoers, 7/9 positief. Oorlogsschokken: reactie +0,8%, daarna niets (d10 +0,5%, 6/11).",
+        "doc": "docs/research/gold-events.md",
+    },
     "oil_supply_return": {
         "live": False, "coins": ["xyz:BRENTOIL", "xyz:CL"], "side": "short", "hold_days": 10,
         "precedent": "Ongetest: aanbod komt terug (heropening chokepoint, staakt-het-vuren met hervatte stroom). Spiegel van de disruptie-regel.",
