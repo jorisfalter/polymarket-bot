@@ -1700,6 +1700,14 @@ async def serve_hyperliquid():
     )
 
 
+@app.get("/hl-markets")
+async def serve_hl_markets():
+    return FileResponse(
+        "frontend/hl-markets.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
+    )
+
+
 @app.get("/api/listing-fade/status")
 async def listing_fade_status():
     """Paper shorts of coins after a CEX spot-listing pump (Hyperliquid, BTC-hedged)."""

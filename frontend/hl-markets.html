@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HL Markten | AI Trading</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css?v=16">
+    <script src="/static/theme.js?v=2"></script>
+    <style>
+        .panel { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+        .panel h3 { font-size: 14px; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 14px 0; letter-spacing: 0.5px; }
+        .panel .sub { font-size: 11px; color: var(--text-muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+        .pos { color: var(--accent-primary); } .neg { color: var(--accent-danger); } .muted { color: var(--text-muted); }
+        .tbl-wrap { overflow-x: auto; }
+        table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+        table.tbl th { text-align: left; font-size: 10px; text-transform: uppercase; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-color); font-weight: 600; letter-spacing: 0.4px; white-space: nowrap; cursor: pointer; user-select: none; }
+        table.tbl td { padding: 7px 8px; border-bottom: 1px solid var(--border-color); color: var(--text-primary); }
+        table.tbl .num { font-family: var(--font-mono); text-align: right; white-space: nowrap; }
+        table.tbl a { color: var(--accent-secondary); text-decoration: none; }
+        .tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--bg-tertiary); color: var(--text-secondary); white-space: nowrap; }
+        .small { font-size: 11px; color: var(--text-secondary); line-height: 1.5; }
+        .mono { font-family: var(--font-mono); }
+        .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+        .chip { font-size: 12px; padding: 5px 10px; border-radius: 16px; border: 1px solid var(--border-color); background: var(--bg-tertiary); color: var(--text-secondary); cursor: pointer; }
+        .chip.on { background: var(--accent-secondary); color: #000; border-color: var(--accent-secondary); }
+        .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+        .controls input[type=text] { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-primary); font-size: 13px; min-width: 180px; }
+        .note { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+        .note b { color: var(--text-primary); }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <header class="header">
+            <div class="header-left">
+                <div class="logo">
+                    <span class="logo-icon">₿</span>
+                    <span class="logo-text">CRYPTO<span class="logo-highlight">BOARD</span></span>
+                </div>
+                <span class="tagline">Alle Hyperliquid-markten, live</span>
+            </div>
+            <div class="header-right">
+                <nav class="main-nav">
+                    <a href="/agent" class="nav-link"><span class="nav-icon">🎯</span><span class="nav-text">Polymarket</span></a>
+                    <a href="/stocks" class="nav-link"><span class="nav-icon">📈</span><span class="nav-text">Stocks</span></a>
+                    <a href="/crypto" class="nav-link active"><span class="nav-icon">₿</span><span class="nav-text">Crypto</span></a>
+                </nav>
+                <button id="theme-toggle" class="theme-toggle" onclick="toggleTheme()">🌙 Dark</button>
+            </div>
+        </header>
+
+        <div class="main-content single-panel">
+            <div class="sub-nav">
+                <a href="/crypto" class="sub-link">Dashboard</a>
+                <a href="/hyperliquid" class="sub-link">HL Insiders</a>
+                <a href="/hl-markets" class="sub-link active">HL Markten</a>
+                <a href="/playbook?board=crypto" class="sub-link">Playbook</a>
+            </div>
+
+            <div class="panel">
+                <h3>🗺️ Hyperliquid-markten <span class="sub" id="meta">— laden…</span></h3>
+                <div class="chips" id="chips"></div>
+                <div class="controls">
+                    <input type="text" id="q" placeholder="Zoek (bv. gold, NVDA, oil)…">
+                    <label class="small"><input type="checkbox" id="minvol" checked> alleen ≥ $100k volume/24u</label>
+                    <span class="small muted" id="count"></span>
+                </div>
+                <div class="tbl-wrap" id="tbl"></div>
+            </div>
+
+            <div class="panel">
+                <h3>ℹ️ Hoe lees je dit</h3>
+                <div class="note">
+                    <b>Beurzen (dexes).</b> De <b>hoofdbeurs</b> heeft alleen crypto. Daarnaast heeft Hyperliquid "HIP-3"-beurzen van externe partijen: <b>xyz</b> (trade.xyz, de grootste: aandelen, indexen, grondstoffen, valuta), <b>io</b> (aandelen en pre-IPO: OpenAI, Anthropic), <b>para</b> (aandelen, Amerikaanse rentes 2Y/10Y/30Y, crypto-indexen) en <b>mkts</b> (BVIV: BTC-volatiliteitsindex). Andere HIP-3-beurzen (flx, km, cash, vntl, hyna) zijn volledig gesloten.<br>
+                    <b>Grondstoffen.</b> Olie: BRENTOIL (Brent, Europa/wereld) en CL (WTI, VS). Gas: <b>NATGAS = Amerikaans Henry Hub-gas</b>, niet het Europese TTF. HO = stookolie (bijna geen volume). Verder GOLD, SILVER, COPPER, PLATINUM, PALLADIUM. Geen landbouw (de tarwe- en soja-markten op vntl zijn gesloten).<br>
+                    <b>Valuta.</b> EUR = EUR/USD, GBP = GBP/USD, <b>JPY = USD/JPY</b> (long = yen zwakker).<br>
+                    <b>Rentes.</b> para:2Y/10Y/30Y volgen het rendement; xyz:TLT is de ETF met lange obligaties (stijgt als de rente daalt).<br>
+                    <b>Funding</b> is per uur, hier omgerekend naar per jaar. Positief = longs betalen shorts.<br>
+                    <b>Let op bij weinig volume.</b> Onder ~$1M/dag is de spread groot en een stop kan ver wegslippen.
+                </div>
+            </div>
+        </div>
+    </div>
+<script>
+const CAT = {
+    commodity: ['BRENTOIL','CL','NATGAS','HO','GOLD','SILVER','COPPER','PLATINUM','PALLADIUM'],
+    fx: ['EUR','GBP','JPY'],
+    rates: ['TLT','10Y','2Y','30Y'],
+    index: ['XYZ100','SP500','KR200','JP225','NIFTY','EWY','EWJ','EWZ','EWT','KORU','MAGS','SMH','SOXL','SOXS','TQQQ','XLE','XBI','IGV','GDX','URNM','DRAM','NVDL','MUU','SNXX','SKHX','SKHY'],
+    crypto_index: ['TOTAL2','OTHERS','BTCD','BVIV','HYPE2'],
+    pre_ipo: ['OAI','ANTH','ANT','SPCX','UNITREE','MINIMAX','ZHIPU','CXMT','KIOXIA','SHEIN','JIO','CBRS','PRL','BOT','KSTR','LYTE','BIRD','PURRDAT','GIGADEV','SHAZ','TREAD','ANSEM','DRV'],
+};
+const LABEL = {all:'Alles', crypto:'Crypto', stock:'Aandelen', pre_ipo:'Pre-IPO / privé', index:'Indexen & ETF\'s', commodity:'Grondstoffen', fx:'Valuta', rates:'Rentes & obligaties', crypto_index:'Crypto-indexen'};
+const NAME = {BRENTOIL:'Brent-olie', CL:'WTI-olie', NATGAS:'Aardgas VS (Henry Hub)', HO:'Stookolie', GOLD:'Goud', SILVER:'Zilver', COPPER:'Koper', PLATINUM:'Platina', PALLADIUM:'Palladium',
+    EUR:'EUR/USD', GBP:'GBP/USD', JPY:'USD/JPY (long = yen zwakker)', TLT:'Lange VS-obligaties (ETF)', '10Y':'VS 10-jaarsrente', '2Y':'VS 2-jaarsrente', '30Y':'VS 30-jaarsrente',
+    XYZ100:'Nasdaq-100', SP500:'S&P 500', KR200:'Kospi 200', JP225:'Nikkei 225', NIFTY:'Nifty 50 (India)', EWY:'Zuid-Korea ETF', EWJ:'Japan ETF', EWZ:'Brazilië ETF', EWT:'Taiwan ETF',
+    SMH:'Chips ETF', SOXL:'Chips 3x long', SOXS:'Chips 3x short', TQQQ:'Nasdaq 3x long', XLE:'Energie ETF', XBI:'Biotech ETF', GDX:'Goudmijnen ETF', URNM:'Uraniummijnen ETF', KORU:'Korea 3x long', MAGS:'Magnificent 7 ETF',
+    OAI:'OpenAI', ANTH:'Anthropic', ANT:'Anthropic', SPCX:'SpaceX', TOTAL2:'Crypto excl. BTC', OTHERS:'Crypto excl. top-10', BTCD:'BTC-dominantie', BVIV:'BTC-volatiliteit'};
+const set = {}; Object.entries(CAT).forEach(([c, xs]) => xs.forEach(x => set[x] = c));
+const catOf = (dex, sym) => dex === '' ? 'crypto' : (set[sym] || 'stock');
+let rows = [], cat = 'all', sortKey = 'vol', sortDir = -1;
+
+const usd = v => v >= 1e9 ? '$' + (v/1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v/1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v/1e3).toFixed(0) + 'k' : '$' + v.toFixed(0);
+const px = v => v >= 1000 ? v.toLocaleString('nl-BE', {maximumFractionDigits: 1}) : v >= 1 ? v.toFixed(2) : v.toPrecision(4);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function post(body) {
+    for (let i = 0; i < 3; i++) {
+        try { const r = await fetch('https://api.hyperliquid.xyz/info', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); if (r.ok) return r.json(); } catch (e) {}
+        await new Promise(r => setTimeout(r, 800));
+    }
+    return null;
+}
+
+async function load() {
+    const dexs = (await post({type: 'perpDexs'}) || []).filter(Boolean).map(d => d.name);
+    const all = await Promise.all(['', ...dexs].map(async dx => [dx, await post(dx ? {type: 'metaAndAssetCtxs', dex: dx} : {type: 'metaAndAssetCtxs'})]));
+    rows = []; const live = [];
+    for (const [dx, r] of all) {
+        if (!r) continue;
+        const [meta, ctx] = r; let n = 0;
+        meta.universe.forEach((a, i) => {
+            const c = ctx[i] || {}; if (a.isDelisted) return;
+            const mark = +c.markPx || 0, prev = +c.prevDayPx || 0; n++;
+            const sym = dx ? a.name.split(':')[1] : a.name;
+            rows.push({coin: a.name, sym, dex: dx || 'hoofd', cat: catOf(dx, sym), mark, chg: prev ? (mark / prev - 1) * 100 : null,
+                vol: +c.dayNtlVlm || 0, oi: (+c.openInterest || 0) * mark, lev: a.maxLeverage, fund: (+c.funding || 0) * 24 * 365 * 100});
+        });
+        if (n) live.push(`${dx || 'hoofd'} ${n}`);
+    }
+    document.getElementById('meta').textContent = `— ${rows.length} open markten (${live.join(' · ')}) · ${new Date().toLocaleTimeString('nl-BE')}, ververst elke minuut`;
+    chips(); render();
+}
+
+function chips() {
+    const counts = {all: rows.length}; rows.forEach(r => counts[r.cat] = (counts[r.cat] || 0) + 1);
+    document.getElementById('chips').innerHTML = Object.keys(LABEL).filter(k => counts[k]).map(k =>
+        `<span class="chip ${k === cat ? 'on' : ''}" onclick="cat='${k}';chips();render()">${LABEL[k]} <span class="muted">${counts[k]}</span></span>`).join('');
+}
+
+function render() {
+    const q = document.getElementById('q').value.trim().toLowerCase(), minv = document.getElementById('minvol').checked;
+    let xs = rows.filter(r => (cat === 'all' || r.cat === cat) && (!minv || r.vol >= 1e5) &&
+        (!q || r.coin.toLowerCase().includes(q) || (NAME[r.sym] || '').toLowerCase().includes(q)));
+    xs.sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (typeof x === 'string' ? x.localeCompare(y) : (x ?? -1e18) - (y ?? -1e18)) * sortDir; });
+    document.getElementById('count').textContent = `${xs.length} getoond`;
+    const th = (k, l, num) => `<th class="${num ? 'num' : ''}" onclick="sortBy('${k}')">${l}${sortKey === k ? (sortDir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+    const link = r => r.dex === 'hoofd' ? `https://app.hyperliquid.xyz/trade/${r.sym}` : `https://app.hyperliquid.xyz/trade/${encodeURIComponent(r.coin)}`;
+    document.getElementById('tbl').innerHTML = `<table class="tbl"><thead><tr>${th('coin','Markt')}<th>Wat</th>${th('cat','Klasse')}${th('mark','Prijs',1)}${th('chg','24u',1)}${th('vol','Volume 24u',1)}${th('oi','Open interest',1)}${th('fund','Funding/jaar',1)}${th('lev','Max hefboom',1)}</tr></thead><tbody>
+        ${xs.map(r => `<tr><td class="mono"><a href="${link(r)}" target="_blank" rel="noopener">${esc(r.coin)}</a></td>
+            <td class="small">${esc(NAME[r.sym] || '')}</td><td><span class="tag">${LABEL[r.cat]}</span></td>
+            <td class="num">${px(r.mark)}</td>
+            <td class="num ${r.chg > 0 ? 'pos' : r.chg < 0 ? 'neg' : ''}">${r.chg == null ? '–' : (r.chg > 0 ? '+' : '') + r.chg.toFixed(2) + '%'}</td>
+            <td class="num">${usd(r.vol)}</td><td class="num">${usd(r.oi)}</td>
+            <td class="num ${r.fund > 0 ? 'neg' : r.fund < 0 ? 'pos' : ''}">${r.fund.toFixed(1)}%</td><td class="num">${r.lev}x</td></tr>`).join('')}
+        </tbody></table>`;
+}
+function sortBy(k) { if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = typeof rows[0]?.[k] === 'string' ? 1 : -1; } render(); }
+document.getElementById('q').addEventListener('input', render);
+document.getElementById('minvol').addEventListener('change', render);
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>
