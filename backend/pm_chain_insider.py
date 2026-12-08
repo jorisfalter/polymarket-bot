@@ -508,6 +508,13 @@ async def weekly_summary():
             msg += "\n<b>Papier: short hoogste funding (HL-aandelen)</b>\n" + "\n".join(fs) + "\n"
     except Exception as e:
         logger.warning(f"pm_insider: funding_short lines failed: {e}")
+    try:  # event trader (Joris 8/12): proposals, live and paper event trades per asset class
+        from .event_trader import weekly_lines as et_lines
+        et = et_lines()
+        if et:
+            msg += "\n" + "\n".join(et) + "\n"
+    except Exception as e:
+        logger.warning(f"pm_insider: event trader lines failed: {e}")
     try:  # edge scout (Joris 7/12): ideas found this week, test-worthy first
         import json as _j
         from datetime import timedelta

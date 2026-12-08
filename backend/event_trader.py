@@ -54,6 +54,7 @@ MAX_OPEN = 1
 MIN_EQUITY_USD = 120.0
 PROPOSAL_TTL_MIN = 30
 PAPER_MARGIN_USD = 100.0
+ASSET_CLASSES = ["crypto", "stock", "index", "commodity", "fx", "bond", "pre_ipo"]
 
 # Per class: fixed direction rules come from the research docs. "live" classes need Joris' JA.
 PLAYBOOK: Dict[str, Dict] = {
@@ -80,6 +81,14 @@ PLAYBOOK: Dict[str, Dict] = {
         "live": False, "coins": ["xyz:GOLD"], "side": "long", "hold_days": 10,
         "precedent": "Goud na een echte geldoperatie (QE, noodfaciliteit, noodrenteverlaging) 2008-2023: n=9, gem. +2,6% in 10 dagen vanaf de eerste slotkoers, 7/9 positief. Oorlogsschokken: reactie +0,8%, daarna niets (d10 +0,5%, 6/11).",
         "doc": "docs/research/gold-events.md",
+    },
+    # catch-all (Joris 2026-12-08: "alle asset classes die hyperliquid heeft"): every material event
+    # with a directional thesis on ANY Hyperliquid market becomes a paper trade, tagged by asset class
+    # and event type, so we learn per class what works before anything goes live.
+    "any_event": {
+        "live": False, "coins": "*", "side": "either", "hold_days": 5,
+        "precedent": "Nog geen precedent: papieren meting per asset class en eventtype.",
+        "doc": "docs/research/event-trader.md",
     },
     "oil_supply_return": {
         "live": False, "coins": ["xyz:BRENTOIL", "xyz:CL"], "side": "short", "hold_days": 10,
@@ -268,7 +277,16 @@ def propose(p: Dict) -> Dict:
     if not pb:
         raise SystemExit(f"unknown class {cls}; known: {', '.join(PLAYBOOK)}")
     coin = p.get("coin", "")
-    if pb["coins"] == "xyz:*":
+    if pb["coins"] == "*":
+        if p.get("asset_class") not in ASSET_CLASSES:
+            raise SystemExit(f"any_event needs asset_class in {ASSET_CLASSES}")
+        if not p.get("event_type"):
+            raise SystemExit("any_event needs event_type (short label, e.g. mine_closure, fx_intervention)")
+        try:
+            _mid(coin)
+        except Exception:
+            raise SystemExit(f"{coin} is not a Hyperliquid market (main dex: BTC; HIP-3: xyz:GOLD, io:OAI)")
+    elif pb["coins"] == "xyz:*":
         if not coin.startswith("xyz:"):
             raise SystemExit("this class needs an xyz: market")
     elif coin not in pb["coins"]:
@@ -285,7 +303,9 @@ def propose(p: Dict) -> Dict:
     rec = {"id": secrets.token_hex(2), "cls": cls, "coin": coin, "side": side, "event_text": p["event"][:400],
            "thesis": p["thesis"][:600], "invalidation": p["invalidation"][:300], "source": p.get("source", "")[:300],
            "confidence": p.get("confidence"), "mid_at_proposal": mid, "hold_days": pb["hold_days"],
-           "precedent": pb["precedent"]}
+           "precedent": pb["precedent"], "asset_class": p.get("asset_class"), "event_type": p.get("event_type")}
+    if pb["coins"] == "*" and p.get("hold_days"):
+        rec["hold_days"] = max(1, min(20, float(p["hold_days"])))
     link = f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">{coin}</a>"
     from .integrations import _esc
     if pb["live"]:
@@ -304,14 +324,37 @@ def propose(p: Dict) -> Dict:
                + ("" if live_enabled() else "\n<i>(EVENT_TRADER_LIVE staat uit: JA wordt een papieren trade)</i>"))
     else:
         rec.update({"event": "PAPER_OPEN", "entry_px": mid, "margin": PAPER_MARGIN_USD, "lev": 1,
-                    "entry_ts": time.time(), "close_at": time.time() + pb["hold_days"] * 86400})
+                    "entry_ts": time.time(), "close_at": time.time() + rec["hold_days"] * 86400})
         msg = (f"📝 <b>Papieren event-trade #{rec['id']}</b>: {side.upper()} {link} @ {_p(mid)}, "
-               f"{pb['hold_days']} dagen.\n📰 {_esc(rec['event_text'])}\n💡 {_esc(rec['thesis'])}\n"
+               f"{rec['hold_days']:g} dagen.\n📰 {_esc(rec['event_text'])}\n💡 {_esc(rec['thesis'])}\n"
                f"📚 {_esc(pb['precedent'])}\n❌ {_esc(rec['invalidation'])}\n"
                f"<i>Klasse {cls} is nog papier; wil je toch echt traden, zeg het in de chat.</i>")
     _append(rec)
-    _pending_alerts.append(msg)
+    if cls != "any_event":  # catch-all paper trades stay quiet: Friday summary only
+        _pending_alerts.append(msg)
     return rec
+
+
+def weekly_lines() -> List[str]:
+    """For the Friday Telegram summary: paper/live event trades closed in the last 7 days + open ones."""
+    cut = time.time() - 7 * 86400
+    rows = _last_by_id().values()
+    closed = [r for r in rows if r["event"] in ("CLOSED", "PAPER_CLOSED")
+              and datetime.fromisoformat(r["ts"]).timestamp() >= cut and r.get("cls") != "test_roundtrip"]
+    opened = [r for r in rows if r["event"] in ("OPEN", "PAPER_OPEN")]
+    if not closed and not opened:
+        return []
+    out = [f"<b>Event-trader</b>: {len(opened)} open, {len(closed)} gesloten deze week"]
+    for r in closed[:10]:
+        res = f"{r['ret_pct']:+.1f}%" if r["event"] == "PAPER_CLOSED" else f"{r['pnl_usd']:+.2f} USD (echt)"
+        out.append(f"• {r.get('asset_class') or r['cls']}/{r.get('event_type') or ''} {r['side']} {r['coin']}: {res}")
+    by = {}
+    for r in [x for x in rows if x["event"] == "PAPER_CLOSED"]:
+        k = r.get("asset_class") or r["cls"]
+        by.setdefault(k, []).append(r["ret_pct"])
+    if by:
+        out.append("Tot nu toe per klasse: " + ", ".join(f"{k} {sum(v)/len(v):+.1f}% (n={len(v)})" for k, v in sorted(by.items())))
+    return out
 
 
 # ---------- execute / close ----------
@@ -490,9 +533,10 @@ def _watch():
     for t in open_trades():
         if t["event"] == "PAPER_OPEN":
             if now >= t["close_at"]:
-                r = _paper_close(t, f"{PLAYBOOK.get(t['cls'], {}).get('hold_days', '?')} dagen om")
+                r = _paper_close(t, f"{t.get('hold_days', '?'):g} dagen om")
                 _append(r)
-                _pending_alerts.append(_msg_close(t, r))
+                if t.get("cls") != "any_event":
+                    _pending_alerts.append(_msg_close(t, r))
             continue
         if not live_enabled():
             continue

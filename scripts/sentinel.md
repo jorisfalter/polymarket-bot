@@ -37,10 +37,13 @@ docker exec polymarket-insider python -m backend.event_trader propose '{"class":
 | `oil_sustained_disruption` | physical oil flow verifiably lost AND staying lost (chokepoint closed, export terminal/pipeline halted for days, production shut in). NOT threats, NOT an attack whose barrels return within days (Abqaiq 2019: −12%) | `xyz:BRENTOIL` or `xyz:CL` | live: Joris answers JA |
 | `btc_monetary_liquidity` | an actual central bank / treasury liquidity OPERATION (facility, buybacks, QE start). Not speeches, not rate-cut hints | `BTC` | live: Joris answers JA |
 | `gold_monetary_liquidity` | the same kind of monetary OPERATION as `btc_monetary_liquidity` (file both). War/geopolitical shocks do NOT qualify for gold: +0.8% on the day, nothing after | `xyz:GOLD` | paper |
+| `any_event` | ANY other material event with a clear directional thesis on ANY Hyperliquid market (stocks, indexes, commodities incl. silver/copper/platinum/palladium/natgas, FX EUR/JPY/GBP, TLT, pre-IPO like io:OAI/xyz:ANT, crypto). Add `"asset_class"` (crypto/stock/index/commodity/fx/bond/pre_ipo), `"event_type"` (short label, e.g. `mine_closure`, `fx_intervention`, `ceo_scandal`, `ipo_filing`) and optionally `"hold_days"` (1-20). Silent (Friday summary only); this is how we learn which event types work per asset class | any HL market | paper |
 | `oil_supply_return` | flows verifiably restart (Hormuz reopened with tankers moving, export resumed) | `xyz:BRENTOIL` / `xyz:CL` | paper |
 | `crypto_security_shock` | NEW fact that threatens crypto security (published break, exchange hack > $1B). Only the first move: one trade per news event | `BTC` / `ETH` | paper |
 | `company_news_cascade` | company-specific shock likely to bring follow-on news (CEO scandal with probe, fraud, regulator action, accounting failure). Side per your thesis | `xyz:<TICKER>` (must exist on HL xyz) | paper |
 | `commodity_supply_shock` | the oil rule for other commodities (mine closure, LNG plant outage, export ban) | `xyz:<COPPER/NATGAS/GOLD/SILVER/...>` | paper |
+
+Quote conventions on HL: `xyz:JPY` is USD/JPY (~160: long = yen WEAKER), `xyz:EUR` and `xyz:GBP` are EUR/USD and GBP/USD (long = euro/pound stronger), `xyz:TLT` is the 20y+ Treasury ETF (long = yields DOWN). Check the market exists first (`curl -s -X POST https://api.hyperliquid.xyz/info -d '{"type":"allMids","dex":"xyz"}'`).
 
 Direction, size, stop and hold time are fixed per class by the code; you only pick the class and market. Max confidence discipline: propose only when the precedent rule is clearly met; otherwise journal "watch". The command refuses a second proposal for the same class+coin while one is pending/open (one trade per news event). `python -m backend.event_trader classes` lists them.
 
