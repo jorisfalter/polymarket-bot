@@ -252,3 +252,31 @@ De agent draaide een cyclus elke 15 minuten en verdeelde zijn geld over drie "bo
 ---
 
 *Exacte cijfers en details per onderwerp staan in `docs/research/` in de repo; vraag de Polymarket-VPS-sessie om aanvullingen.*
+
+---
+
+## 10. Update 2026-12-08 (voor de nieuwe verhaalvideo)
+
+**Geld, alles samen (11 maanden, 9 jan – 8 dec 2026):**
+
+| Waar | Echt geld | Resultaat |
+|---|---|---|
+| Polymarket AI-agent (mrt–mei) | $116,79 ingezet (cap $100 open) | **−$21,96** |
+| Polymarket market maker (4–13 jun) | kleine limit orders | **−$32** |
+| Binance / IBKR | rails gebouwd, IBKR $23,61 cash, nooit een order | $0 |
+| Hyperliquid live (sinds 30 nov) | ~$330 account; $25 per poot | **+$1,6** op 4 trades (TRB −$0,39, STABLE +$1,81, STRK open +$0,20, MU-copy-short +$0,02) |
+| **Totaal** | nooit meer dan ~$350 tegelijk | **≈ −$52** |
+
+Kosten van de AI zelf (DeepSeek ~$0,10/dag, Claude-abonnement) niet meegeteld.
+
+**Wat er nu anders is dan in het voorjaar:**
+1. **Geen AI die zelf trades kiest.** Toen besliste een LLM elke 15 minuten wat hij kocht. Nu beslist vaste code met regels uit een backtest; Claude leest nieuws, classificeert oorzaken en zoekt nieuwe ideeën (dagelijkse "edge scout"), maar drukt nooit op de knop.
+2. **Eerst backtesten, ook op jaren die je niet zag.** De meeste ideeën sneuvelen daar: politici volgen (look-ahead-fout), Elder Triple Screen, trendvolgen (Sharpe 0,65, te klein account), Camillo via Wikipedia.
+3. **Echt geld alleen als executietest**: $25 per poot, max 1 trade open, stop als order op de beurs, kill switch, en volg-trades alleen na "ja" van Joris per trade.
+4. **De insider-detector leest nu de blockchain zelf** (elke fill op Polygon, ~850/min; vroeger zag hij ~14%) plus alle Hyperliquid-markten, en meldt via Telegram. Hij traded niet mee.
+5. **Paper lanes met promotiedrempels** (20-30 onafhankelijke episodes) die een AI-sessie niet zelf mag versoepelen.
+
+**Nieuwe verhaalmomenten sinds 16/11:**
+- **30/11** eerste echte trades op Hyperliquid in 2,5 maand: shorten na een Upbit-listing-pump (backtest +4,4%/keer). Eerste trade: −$0,39.
+- **30/11** de detector ziet een verse wallet $5M storten en SK Hynix-/AI-aandelen shorten; Joris volgt één andere wallet met een short op Micron van $5.
+- **7/12** melding: verse wallet krijgt **$10M** en gaat **$3M short Brent op 20x**. Uitzoekwerk: geen insider maar een bekende olietrader die zijn olie-short al 10 dagen opbouwt (+$1,1M) en tegelijk ~$3M verloor op SK Hynix. "De walvis die we bijna kopieerden."
