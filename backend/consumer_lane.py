@@ -27,7 +27,7 @@ from pathlib import Path
 JOURNAL_PATH = Path("data/consumer_theses.jsonl")
 HORIZONS = (20, 60)
 DEDUPE_DAYS = 60
-WIKI_UA = "polymarket-insider-research/1.0 (joris@jorisfalter.com)"
+WIKI_UA = "polymarket-insider-research/1.0"
 
 REQUIRED_THESIS = ("ticker", "company", "trend", "direction", "thesis",
                    "needle_mover", "info_parity", "invalidation", "confidence")
