@@ -90,6 +90,14 @@ PLAYBOOK: Dict[str, Dict] = {
         "precedent": "Nog geen precedent: papieren meting per asset class en eventtype.",
         "doc": "docs/research/event-trader.md",
     },
+    # Joris 2026-12-09 ("buy the rumor, sell the news, ik wil dit doen"): an unverified rumour (X) moves a
+    # market; trade in the rumour's direction, close on the news (confirmation or denial) via
+    # `close <id>`, or after 1 day. Paper first: n=1 so far.
+    "rumor_move": {
+        "live": False, "coins": "*", "side": "either", "hold_days": 1,
+        "precedent": "NET 8/12: 'Cloudflare hacked.' (X, 22:15 UTC) -> $367 naar $352,5; ontkenning/debunk na middernacht, ~$357 (short ~+3%, n=1). Gerucht dat al ontkend is = geen trade.",
+        "doc": "docs/research/move-alerts.md",
+    },
     "oil_supply_return": {
         "live": False, "coins": ["xyz:BRENTOIL", "xyz:CL"], "side": "short", "hold_days": 10,
         "precedent": "Ongetest: aanbod komt terug (heropening chokepoint, staakt-het-vuren met hervatte stroom). Spiegel van de disruptie-regel.",
@@ -279,9 +287,9 @@ def propose(p: Dict) -> Dict:
     coin = p.get("coin", "")
     if pb["coins"] == "*":
         if p.get("asset_class") not in ASSET_CLASSES:
-            raise SystemExit(f"any_event needs asset_class in {ASSET_CLASSES}")
+            raise SystemExit(f"{cls} needs asset_class in {ASSET_CLASSES}")
         if not p.get("event_type"):
-            raise SystemExit("any_event needs event_type (short label, e.g. mine_closure, fx_intervention)")
+            raise SystemExit(f"{cls} needs event_type (short label, e.g. mine_closure, fx_intervention)")
         try:
             _mid(coin)
         except Exception:
@@ -592,7 +600,7 @@ async def run_cycle():
     sent = set(st.get("sent", []))
     for r in _read():
         key = f"{r.get('id')}:{r.get('event')}"
-        if r.get("event") in ("PROPOSED", "PAPER_OPEN") and r.get("msg") and key not in sent:
+        if r.get("event") in ("PROPOSED", "PAPER_OPEN", "PAPER_CLOSED") and r.get("msg") and key not in sent:
             _pending_alerts.append(r["msg"])
             sent.add(key)
     if len(sent) != len(st.get("sent", [])):
@@ -612,7 +620,7 @@ def get_status() -> Dict:
 
 def _cli():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: propose '<json>' | status | classes")
+        raise SystemExit("usage: propose '<json>' | close <id> [reason] | status | classes")
     cmd = sys.argv[1]
     if cmd == "propose":
         rec = propose(json.loads(sys.argv[2]))
@@ -620,6 +628,18 @@ def _cli():
         rec["msg"] = _pending_alerts.pop() if _pending_alerts else ""
         _append({"id": rec["id"], "event": rec["event"], "msg": rec["msg"]})
         print(json.dumps({"id": rec["id"], "event": rec["event"], "coin": rec["coin"], "side": rec["side"]}))
+    elif cmd == "close":
+        # paper trades only (sentinel: rumour confirmed/denied = "sell the news"); live ones close via SLUIT <id>
+        tid, reason = sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "gesloten door sentinel")
+        t = next((x for x in open_trades() if x["id"] == tid), None)
+        if not t:
+            raise SystemExit(f"no open trade {tid}")
+        if t["event"] != "PAPER_OPEN":
+            raise SystemExit("live trade: only Joris closes it (SLUIT <id>)")
+        r = _paper_close(t, reason[:200])
+        r["msg"] = _msg_close(t, r) if t.get("cls") != "any_event" else ""
+        _append(r)
+        print(json.dumps({"id": tid, "event": r["event"], "ret_pct": r.get("ret_pct")}))
     elif cmd == "status":
         print(json.dumps(get_status(), indent=1, default=str)[:6000])
     elif cmd == "classes":

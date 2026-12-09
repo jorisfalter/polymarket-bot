@@ -53,6 +53,11 @@ CRYPTO_RE = re.compile(r"quantum|ecdsa|secp256k1|elliptic|\becc\b|\brsa\b|crypto
 CRYPTO_ALERT = 7   # 5/12: was 5; 35 tweets/day reached Telegram (15 Adam Back replies)
 VIRAL_Q = ('(quantum OR ECDSA OR secp256k1 OR "post-quantum" OR cryptography OR "elliptic curve" OR RSA) '
            '(bitcoin OR crypto OR NSA OR broken OR cracked OR encryption) min_faves:3000')
+# 9/12 (Joris): "Cloudflare hacked." by a random 87k account moved NET -9% after hours; we follow fixed
+# accounts only. Second viral search: company-trouble words by ANYONE, >=2000 likes.
+VIRAL_STOCK_Q = ('(hacked OR breach OR outage OR "data leak" OR bankrupt OR bankruptcy OR fraud OR "short report" '
+                 'OR halted OR "trading halt" OR "SEC investigation" OR subpoena OR recall OR "going concern" OR raid) '
+                 '(stock OR shares OR $NET OR company OR CEO OR down) min_faves:2000')
 VIRAL_EVERY = 900   # s; window of 3 h, tweets reported once
 
 PROMPT = """You screen tweets for a trader who trades crypto (BTC, ETH, SOL, alts), US stocks,
@@ -64,6 +69,8 @@ For each tweet give a market-impact score 0-10:
 0-3 routine/noise/jokes/replies without new information; 4-5 relevant but not new;
 6-7 new information that could move a market by a few %; 8-10 major new fact (disclosure, hack,
 policy decision, emergency upgrade, confirmation or denial of a cryptography break, big buy/sell).
+An unverified rumour about a listed company or commodity (hack, outage, fraud, halt, raid) that is clearly
+spreading also scores 6-7: rumours move prices before they are confirmed. Start the sentence with "Gerucht:".
 Answer with exactly one line per tweet and nothing else, fields separated by " | ":
 <tweet id> | <score 0-10> | <assets, comma separated, or -> | <down|up|mixed|none> | <one short sentence in Dutch>
 
@@ -190,16 +197,22 @@ async def _credit_watch(st: Dict, err: Optional[str] = None):
 
 
 async def _viral(st: Dict):
-    """Prominent tweets on the cryptography story by ANY account (>=3000 likes, last 3 h)."""
+    """Prominent tweets by ANY account (last 3 h): the cryptography story (>=3000 likes) and
+    company trouble (hack, outage, fraud, halt..., >=2000 likes)."""
     import asyncio
     since = int(time.time()) - 3 * 3600
 
     def get():
         time.sleep(6)  # free-tier rate limit after the account queries
-        r = httpx.get(API, params={"query": f"{VIRAL_Q} since_time:{since}", "queryType": "Latest"},
-                      headers={"X-API-Key": _key()}, timeout=20)
-        r.raise_for_status()
-        return r.json().get("tweets", [])
+        out = []
+        for i, q in enumerate((VIRAL_Q, VIRAL_STOCK_Q)):
+            if i:
+                time.sleep(6)
+            r = httpx.get(API, params={"query": f"{q} since_time:{since}", "queryType": "Latest"},
+                          headers={"X-API-Key": _key()}, timeout=20)
+            r.raise_for_status()
+            out += r.json().get("tweets", [])
+        return out
     tweets = await asyncio.to_thread(get)
     seen = set(st.get("viral_seen", []))
     first = "viral_seen" not in st
