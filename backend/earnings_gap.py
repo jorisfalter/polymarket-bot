@@ -268,7 +268,7 @@ class EarningsGapAlerter:
         for o in outcomes:
             _append_journal(o)
 
-        if notify and (alerts or outcomes):
+        if notify and settings.earnings_gap_telegram and (alerts or outcomes):
             await self._notify(alerts, outcomes)
 
         return {"status": "ok", "scanned": len(tickers),

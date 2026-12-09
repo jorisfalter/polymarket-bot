@@ -155,6 +155,9 @@ class Settings(BaseSettings):
     # Earnings-gap drift alert (docs/research/earnings-gap-drift.md)
     # Alert-only, manual execution on the stocks board.
     earnings_gap_enabled: bool = True
+    # Joris 2026-12-09 ("akkoord"): Telegram off; live 9 episodes d10 excess -3.8% (2/9 positive).
+    # Scan + journal + outcome tracking keep running on paper.
+    earnings_gap_telegram: bool = False
     earnings_gap_threshold_pct: float = 5.0   # Overnight gap-up >= 5%
     # Tranche playbook (horizon sweep 2026-09-03): 1/3 out at each horizon.
     # Excess per horizon: d1 +0.79%, d3 +1.18%, d10 +2.60% -> blended ~+1.5%.
