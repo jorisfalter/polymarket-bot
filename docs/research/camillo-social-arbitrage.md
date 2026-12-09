@@ -39,3 +39,28 @@ Camillo's edge zit in het oordeel, niet in een drempel. Een backtest kan dat nie
 - **Opslag/score**: `backend/consumer_lane.py` valideert (verplichte velden, long/short) en dedupet per ticker over 60 dagen (`DUPLICATE`, telt niet). Journal: `data/consumer_theses.jsonl` (append-only). Score = excess vs SPY op d20/d60 vanaf de close van de eerste handelsdag ná de thesis (shorts teken-omgedraaid).
 - **Zichtbaar**: `/stocks` → paneel 🛍️ Consumer-trend lane; API `GET /api/consumer/status`. **Geen Telegram, geen orders.**
 - **Promotie**: pas Telegram/geld na n≥20 complete (d60) theses met een gemiddelde dat duidelijk boven nul ligt. Niet versoepelen zonder expliciete vraag van Joris.
+
+## Backtest 2026-12-09: Camillo volgen ná zijn tweet heeft geen edge
+
+Joris: *"die dumb money discord is buy the rumor sell the news; zijn thesis is verkopen wanneer de wereld weet wat hij weet"*. De vraag is dus of je als volger nog verdient nadat hij tweet.
+
+**Opzet**
+- **Data**: 940 tweets van @ChrisCamillo (juni 2024 tot december 2026, twitterapi.io, zonder replies).
+- **Calls**: Claude haalde er 179 concrete calls uit (170 long). Per aandeel telt de eerste call per 90 dagen, wat **50 onafhankelijke long-calls** oplevert.
+- **Meting**: instap op de eerste slotkoers ná de tweet; rendement tegenover SPY.
+- **Ruwe data** (niet in git): `data/camillo_tweets_hist.json`, `data/camillo_calls_hist.json`, `data/camillo_bt.pkl`.
+
+**Resultaat**
+
+| | n | Gemiddeld | Mediaan | Winst | t |
+|---|---|---|---|---|---|
+| d5 | 50 | +2,2% | −0,5% | 44% | 1,5 |
+| d20 | 50 | +2,4% | −0,7% | 46% | 1,1 |
+| d60 | 47 | +1,7% | **−3,5%** | 45% | 0,4 |
+
+- Het gemiddelde komt van een paar grote winnaars (PLTR sep 2024 +96%, HOOD okt 2024 +71%, SPHR, OKLO). Zonder de top-3 is d60 **−3,6%**.
+- 2026 apart: d60 −3,3%, mediaan −5,2%.
+- **De kern: in de 20 dagen vóór zijn tweet stond het aandeel al +12,7% boven SPY (mediaan +11%).** Camillo tweet dus pas als zijn trade al gelopen heeft. Zijn tweet is eerder zijn eigen "wereld weet het"-moment dan een instap voor volgers.
+- Een volger koopt dus op of na parity, en dat is precies wat zijn eigen methode zegt dat je níet moet doen.
+
+**Besluit**: geen live papieren volg-tracker op Camillo's tweets; de backtest beantwoordt de vraag al. Wat overblijft is zijn **methode** zelf (de consumer lane): de edge zit vóór de tweet, in het zelf vroeg zien.
