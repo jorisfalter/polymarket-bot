@@ -70,7 +70,7 @@ For each tweet give a market-impact score 0-10:
 6-7 new information that could move a market by a few %; 8-10 major new fact (disclosure, hack,
 policy decision, emergency upgrade, confirmation or denial of a cryptography break, big buy/sell).
 An unverified rumour about a listed company or commodity (hack, outage, fraud, halt, raid) that is clearly
-spreading also scores 6-7: rumours move prices before they are confirmed. Start the sentence with "Gerucht:".
+spreading scores 7: rumours move prices before they are confirmed. Start the sentence with "Gerucht:".
 Answer with exactly one line per tweet and nothing else, fields separated by " | ":
 <tweet id> | <score 0-10> | <assets, comma separated, or -> | <down|up|mixed|none> | <one short sentence in Dutch>
 
@@ -235,6 +235,9 @@ async def _viral(st: Dict):
                 with TRIGGERS.open("a") as g:
                     g.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "source": "x", "pattern": "viral",
                                         "text": f"VIRAL TWEET @{t['author']['userName']} (score {score}): {t['text'][:500]}"}) + "\n")
+            # 9/12: score 6 went to Telegram too (Kalshi + WatcherGuru on the same Google-quantum
+            # estimate); now the same bar as account tweets, score 6 only triggers the sentinel.
+            if score >= ALERT_SCORE:
                 await send_telegram(f"🔥 <b>Viraal</b> @{_esc(t['author']['userName'])} · {t.get('likeCount', 0):,} likes · "
                                     f"score <b>{score}/10</b>\n{_esc(t['text'][:600])}\n<i>{_esc(v.get('why') or '')}</i>\n"
                                     f"<a href=\"{t.get('url')}\">tweet</a>", disable_web_page_preview=True)

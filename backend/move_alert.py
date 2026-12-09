@@ -46,6 +46,9 @@ K_OFF, F15_OFF, F60_OFF = 6, 0.025, 0.03        # stocks outside US cash hours
 K_IN, F15_IN, F60_IN = 9, 0.05, 0.07            # stocks in US cash hours / Asian-listed names
 K_MAC, F15_MAC, F60_MAC = 6, 0.02, 0.03         # commodities, FX, indexes, rates
 K_CRY, F15_CRY, F60_CRY = 6, 0.02, 0.035        # BTC/ETH
+F15_OPEN, F60_OPEN = 0.08, 0.10                  # stocks in the first 30 min of the US session
+# 9/12: 14:33-14:41 UTC gave USAR +5% and +11%, GME +5.2%, MU +5.0% (opening price discovery
+# against the overnight HL price, no news); the open is the noisiest half hour of the day.
 COOLDOWN_S = 3 * 3600                           # per market, unless the move extends by another floor
 MAX_PER_DAY = 10
 CLUSTER_N = 4                                   # >= 4 markets in one minute -> one bundled message
@@ -107,6 +110,9 @@ def _params(coin: str, now: datetime):
         return K_CRY, F15_CRY, F60_CRY
     if k == "macro":
         return K_MAC, F15_MAC, F60_MAC
+    m = now.hour * 60 + now.minute
+    if now.weekday() < 5 and 14 * 60 + 30 <= m < 15 * 60:
+        return K_IN, F15_OPEN, F60_OPEN
     if coin.split(":")[-1] in ASIA or _us_hours(now):
         return K_IN, F15_IN, F60_IN
     return K_OFF, F15_OFF, F60_OFF
