@@ -78,6 +78,31 @@ _last: Dict[str, Dict] = {}        # coin -> {"ts", "value"} of the last alert
 _day: Dict[str, int] = {}
 
 
+def _restore():
+    """Cooldowns and the daily count survive a restart (a deploy must not re-alert)."""
+    try:
+        lines = LOG.read_text().splitlines()[-300:]
+    except Exception:
+        return
+    now = time.time()
+    sends = set()
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if r.get("event") != "ALERT":
+            continue
+        if now - r.get("ts_epoch", 0) < COOLDOWN_S:
+            _last[r["coin"]] = {"ts": r["ts_epoch"], "value": r.get("value")}
+        if r.get("sent") and r["ts"] not in sends:   # one Telegram per cluster
+            sends.add(r["ts"])
+            _day[r["ts"][:10]] = _day.get(r["ts"][:10], 0) + 1
+
+
+_restore()
+
+
 def _post(body: Dict):
     for i in range(4):
         try:
@@ -300,6 +325,8 @@ def _scan(u: Dict) -> List[Dict]:
         last = _last.get(c)
         if last and time.time() - last["ts"] < COOLDOWN_S:
             # only again if it moved another full floor beyond the last alert, same direction
+            if last.get("value") is None:
+                continue
             ext = v / last["value"] - 1
             if not (abs(ext) >= best["floor"] and (ext > 0) == (best["move"] > 0)):
                 continue
@@ -399,7 +426,7 @@ async def run_cycle():
     for h in hits:
         _append({"event": "ALERT", "ts": ts, "ts_epoch": time.time(), "coin": h["coin"], "move": round(h["move"], 4),
                  "win_min": h["win_min"], "z": round(h["z"], 1), "mark": h["mark"], "kind": h["kind"],
-                 "us_hours": h["us_hours"], "cluster": len(hits), "sent": bool(sent),
+                 "value": h["value"], "us_hours": h["us_hours"], "cluster": len(hits), "sent": bool(sent),
                  "ctx": h.get("ctx")})
     tw = (main.get("ctx") or {}).get("tweets") or []
     news = (main.get("ctx") or {}).get("news") or []
