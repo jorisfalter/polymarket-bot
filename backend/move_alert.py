@@ -94,7 +94,7 @@ def _restore():
         if r.get("event") != "ALERT":
             continue
         if now - r.get("ts_epoch", 0) < COOLDOWN_S:
-            _last[r["coin"]] = {"ts": r["ts_epoch"], "value": r.get("value")}
+            _last[r["coin"]] = {"ts": r["ts_epoch"], "value": r.get("value"), "up": r.get("move", 0) > 0}
         if r.get("sent") and r["ts"] not in sends:   # one Telegram per cluster
             sends.add(r["ts"])
             _day[r["ts"][:10]] = _day.get(r["ts"][:10], 0) + 1
@@ -328,7 +328,10 @@ def _scan(u: Dict) -> List[Dict]:
             if last.get("value") is None:
                 continue
             ext = v / last["value"] - 1
-            if not (abs(ext) >= best["floor"] and (ext > 0) == (best["move"] > 0)):
+            # 10/12: the extension must be in the direction of the LAST alert; a reversal is not
+            # news (silver -2.2%, +2.1%, -2.1%, +2.8% after the Fed gave four messages).
+            if not (abs(ext) >= best["floor"] and (ext > 0) == last.get("up", best["move"] > 0)
+                    and (ext > 0) == (best["move"] > 0)):
                 continue
         best.update({"value": v, "mark": u[c]["mark"], "vol24": u[c]["vol"], "kind": _kind(c),
                      "us_hours": _us_hours(now)})
@@ -359,19 +362,14 @@ def _message(hits: List[Dict]) -> str:
                          f"({h['z']:.0f}× normaal) · nu {_fmt_px(h['mark'])} · volume 24u ${h['vol24'] / 1e6:,.0f}M"
                          + (" · <i>buiten beursuren VS</i>" if h["kind"] == "stock" and not h["us_hours"] else ""))
         ctx = hits[0].get("ctx") or {}
-    tw = ctx.get("tweets") or []
-    if tw:
-        lines.append("🐦 <b>X (meest geliked, laatste 3u)</b>")
-        for t in tw[:3]:
-            lines.append(f"• @{_esc(t['user'])} ({(t.get('followers') or 0):,} volgers, {t.get('likes') or 0:,} likes, "
-                         f"{_age(t.get('created'))} geleden): {_esc(t['text'][:220])}")
-    else:
-        lines.append("🐦 Niets gevonden op X.")
-    if ctx.get("news"):
-        lines.append("📰 " + " · ".join(_esc(n[:140]) for n in ctx["news"]))
-    else:
-        lines.append("📰 Geen nieuwskoppen (laatste 24u).")
-    lines.append("<i>Alleen een melding. De sentinel beoordeelt de oorzaak; een gerucht wordt een papieren rumor_move-trade.</i>")
+    # 10/12 (Joris: "lange telegrams"): only tweets with real reach, max 2 short lines, 2 headlines.
+    tw = [t for t in (ctx.get("tweets") or []) if (t.get("likes") or 0) >= 50][:2]
+    for t in tw:
+        lines.append(f"🐦 @{_esc(t['user'])} ({t.get('likes') or 0:,}♥, {_age(t.get('created'))}): {_esc(t['text'][:140])}")
+    for n in (ctx.get("news") or [])[:2]:
+        lines.append(f"📰 {_esc(n[:120])}")
+    if not tw and not ctx.get("news"):
+        lines.append("Geen oorzaak gevonden op X of in het nieuws.")
     return "\n".join(lines)
 
 
@@ -408,7 +406,7 @@ async def run_cycle():
         return
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for h in hits:
-        _last[h["coin"]] = {"ts": time.time(), "value": h["value"]}
+        _last[h["coin"]] = {"ts": time.time(), "value": h["value"], "up": h["move"] > 0}
     if _day.get(day, 0) >= MAX_PER_DAY:
         for h in hits:
             _append({"event": "ALERT", "ts": datetime.now(timezone.utc).isoformat(), "ts_epoch": time.time(),

@@ -258,6 +258,8 @@ async def _alert(rec: Dict):
     if not TELEGRAM_LIVE:
         if rec.get("pattern", "fresh_wallet") != "fresh_wallet" or rec["usd"] < BIG_TG_USD:
             return
+        if rec["avg_px"] >= 0.90:
+            return  # 10/12: $55k NO on "Iran regime falls" @98.8c = parking money for 1%, not knowledge
         today = rec["ts"][:10]
         if sum(1 for r in _read() if r.get("event") == "FLAG" and r.get("pattern", "fresh_wallet") == "fresh_wallet"
                and r["ts"][:10] == today and r["usd"] >= BIG_TG_USD) > BIG_TG_PER_DAY:
