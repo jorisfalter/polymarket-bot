@@ -51,6 +51,7 @@ F15_OPEN, F60_OPEN = 0.08, 0.10                  # stocks in the first 30 min of
 # against the overnight HL price, no news); the open is the noisiest half hour of the day.
 COOLDOWN_S = 3 * 3600                           # per market, unless the move extends by another floor
 MAX_PER_DAY = 10
+BYPASS_Z = 12      # 10/12: past the cap only the exceptional moves go out (NVDA +5.4% z=17.7 was swallowed 9/12)
 CLUSTER_N = 4                                   # >= 4 markets in one minute -> one bundled message
 
 MACRO = {"JPY", "EUR", "GBP", "XYZ100", "SP500", "KR200", "JP225", "NIFTY", "EWY", "EWJ", "EWZ", "EWT",
@@ -407,7 +408,7 @@ async def run_cycle():
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for h in hits:
         _last[h["coin"]] = {"ts": time.time(), "value": h["value"], "up": h["move"] > 0}
-    if _day.get(day, 0) >= MAX_PER_DAY:
+    if _day.get(day, 0) >= MAX_PER_DAY and max(h["z"] for h in hits) < BYPASS_Z:
         for h in hits:
             _append({"event": "ALERT", "ts": datetime.now(timezone.utc).isoformat(), "ts_epoch": time.time(),
                      "coin": h["coin"], "move": round(h["move"], 4), "win_min": h["win_min"], "z": round(h["z"], 1),
