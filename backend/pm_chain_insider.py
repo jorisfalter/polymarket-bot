@@ -475,63 +475,68 @@ async def weekly_summary():
     fresh = sorted((r for r in flags if r.get("pattern", "fresh_wallet") == "fresh_wallet"), key=lambda r: -r["usd"])
     conc = sorted((r for r in flags if r.get("pattern") == "concentrated_longshot"),
                   key=lambda r: -(r.get("concentration") or 0))
-    async with httpx.AsyncClient(timeout=20) as c:
-        async def line(r):
-            try:
-                px, _ = await _price(c, r)
-            except Exception:
-                px = None
-            res = outs.get((r["ts"], "resolved"))
-            st = (("✅" if res["px"] >= 0.99 else "❌") if res else
-                  (f"nu {px*100:.1f}c ({(px / r['avg_px'] - 1) * 100:+.0f}%)" if px is not None and r.get("avg_px") else "?"))
-            return (f"• {_esc(r['question'][:70])} → {_esc(r['outcome'])}: ${r['usd']:,} @ {r['avg_px']*100:.1f}c, "
-                    f"{st}")
-        fl = [await line(r) for r in fresh[:8]]
-        cl = [await line(r) for r in conc[:5]]
+    # Joris 11/12 "ik snap niets van dat weekoverzicht": one line per lane with a verdict, details on the dashboards.
     res = [outs[(r["ts"], "resolved")] for r in flags if (r["ts"], "resolved") in outs]
-    msg = (f"📋 <b>Polymarket-detector: weekoverzicht</b>\n"
-           f"{len(fresh)} verse-wallet-vlaggen, {len(conc)} geconcentreerde longshots; "
-           f"{len(res)} afgerekend, {sum(1 for o in res if o['px'] >= 0.99)} gewonnen.\n")
-    if fl:
-        msg += "\n<b>Verse wallets (grootste)</b>\n" + "\n".join(fl) + "\n"
-    if cl:
-        msg += "\n<b>Geconcentreerd (hoogste ratio)</b>\n" + "\n".join(cl) + "\n"
+    won = sum(1 for o in res if o["px"] >= 0.99)
+    lines = [f"• Polymarket-detector: {len(fresh) + len(conc)} vlaggen, {won}/{len(res)} afgerekend gewonnen"
+             + (" → ruis, niets te doen" if res and won / len(res) < 0.2 else "")]
     try:
-        from .hl_insider import weekly_lines
-        hl = weekly_lines()
-        if hl:
-            msg += "\n<b>Hyperliquid-vlaggen deze week</b>\n" + "\n".join(hl) + "\n"
+        from .hl_insider import _read as hl_read
+        hj = hl_read()
+        hl = [r for r in hj if r.get("event") == "FLAG" and r.get("t_ms", 0) >= since * 1000]
+        ts = {r["ts"] for r in hl}
+        o24 = [r["move_in_flag_direction_pct"] for r in hj
+               if r.get("event") == "OUTCOME" and r["flag_ts"] in ts and r["horizon_h"] == 24]
+        if o24:
+            good = sum(1 for v in o24 if v > 0)
+            lines.append(f"• Hyperliquid-vlaggen: {good}/{len(o24)} na 24u goed, gem. {sum(o24) / len(o24):+.1f}%"
+                         + (" → muntgooien" if abs(good / len(o24) - 0.5) < 0.15 else ""))
     except Exception as e:
-        logger.warning(f"pm_insider: hl weekly lines failed: {e}")
+        logger.warning(f"pm_insider: hl weekly failed: {e}")
     try:
-        from .funding_short import weekly_lines as fs_lines
-        fs = fs_lines()
-        if fs:
-            msg += "\n<b>Papier: short hoogste funding (HL-aandelen)</b>\n" + "\n".join(fs) + "\n"
+        from .funding_short import _read as fs_read
+        fs = fs_read()
+        ex = [r for r in fs if r["event"] == "EXIT"]
+        op = [r for r in fs if r["event"] == "ENTER" and r["week"] not in {e["week"] for e in ex}]
+        t = "• Funding-short (papier): "
+        if ex:
+            avg = sum(e["pnl_pct"] for e in ex) / len(ex)
+            t += f"{ex[-1]['week']} {ex[-1]['pnl_pct']:+.1f}%, gem. {avg:+.1f}%/week over {len(ex)} wkn"
+        else:
+            t += "nog geen week afgerekend"
+        if op:
+            t += f" ({len(op[-1]['legs'])} shorts lopen)"
+        lines.append(t)
     except Exception as e:
-        logger.warning(f"pm_insider: funding_short lines failed: {e}")
-    try:  # event trader (Joris 8/12): proposals, live and paper event trades per asset class
-        from .event_trader import weekly_lines as et_lines
-        et = et_lines()
-        if et:
-            msg += "\n" + "\n".join(et) + "\n"
+        logger.warning(f"pm_insider: funding_short weekly failed: {e}")
+    try:
+        from .event_trader import _last_by_id
+        rows = list(_last_by_id().values())
+        cl = [r for r in rows if r["event"] in ("CLOSED", "PAPER_CLOSED") and r.get("cls") != "test_roundtrip"
+              and datetime.fromisoformat(r["ts"]).timestamp() >= since]
+        opn = [r for r in rows if r["event"] in ("OPEN", "PAPER_OPEN")]
+        t = f"• Event-trades: {len(opn)} open, {len(cl)} gesloten"
+        rets = [r["ret_pct"] for r in cl if r["event"] == "PAPER_CLOSED"]
+        if rets:
+            t += f" (gem. {sum(rets) / len(rets):+.1f}%)"
+        lines.append(t)
     except Exception as e:
-        logger.warning(f"pm_insider: event trader lines failed: {e}")
-    try:  # edge scout (Joris 7/12): ideas found this week, test-worthy first
+        logger.warning(f"pm_insider: event trader weekly failed: {e}")
+    try:
         import json as _j
         from datetime import timedelta
         cut = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
         ideas = [_j.loads(l) for l in (Path(__file__).resolve().parent.parent / "data" / "edge_ideas.jsonl")
                  .read_text().splitlines() if l.strip()]
         ideas = sorted([i for i in ideas if i.get("ts", "") >= cut and i.get("verdict") != "skip"],
-                       key=lambda i: -(i.get("score") or 0))[:5]
-        if ideas:
-            msg += "\n<b>Nieuwe edge-ideeën (scout)</b>\n" + "\n".join(
-                f"• [{i.get('verdict')} {i.get('score')}] {_esc(i.get('title', ''))}: {_esc(i.get('first_test', ''))[:160]}"
-                for i in ideas) + "\n"
+                       key=lambda i: -(i.get("score") or 0))
+        if ideas and (ideas[0].get("score") or 0) >= 6:
+            lines.append(f"• Edge scout: beste idee ({ideas[0].get('score')}/10) {_esc(ideas[0].get('title', ''))[:90]}")
+        else:
+            lines.append(f"• Edge scout: {len(ideas)} ideeën, geen boven 5/10")
     except Exception as e:
-        logger.warning(f"pm_insider: edge ideas lines failed: {e}")
-    msg += "\n<i>Live-meldingen staan uit; details op /hyperliquid.</i>"
+        logger.warning(f"pm_insider: edge ideas weekly failed: {e}")
+    msg = "📋 <b>Weekoverzicht</b>\n" + "\n".join(lines)
     try:
         from .integrations import send_telegram
         await send_telegram(msg, disable_web_page_preview=True)

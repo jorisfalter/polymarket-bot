@@ -24,7 +24,7 @@ STATE = DATA / "x_monitor.json"
 LOG = DATA / "x_tweets.jsonl"
 TRIGGERS = DATA / "sentinel_triggers.jsonl"
 API = "https://api.twitterapi.io/twitter/tweet/advanced_search"
-ALERT_SCORE = 7
+ALERT_SCORE = 8   # 11/12: score 7 gave 2-5 Telegrams a day (Putin truce words, Cloudflare PQC guidance); 7 still triggers the sentinel
 TRIGGER_SCORE = 6
 
 # account -> why we follow it
@@ -50,7 +50,7 @@ ACCOUNTS = {
 }
 # cryptography story: lower Telegram bar for tracked accounts, plus a search for viral tweets by anyone
 CRYPTO_RE = re.compile(r"quantum|ecdsa|secp256k1|elliptic|\becc\b|\brsa\b|cryptograph|encryption|schnorr|satoshi", re.I)
-CRYPTO_ALERT = 7   # 5/12: was 5; 35 tweets/day reached Telegram (15 Adam Back replies)
+CRYPTO_ALERT = 8   # 5/12: was 5 (35 tweets/day); 11/12: 7 -> 8
 VIRAL_Q = ('(quantum OR ECDSA OR secp256k1 OR "post-quantum" OR cryptography OR "elliptic curve" OR RSA) '
            '(bitcoin OR crypto OR NSA OR broken OR cracked OR encryption) min_faves:3000')
 # 9/12 (Joris): "Cloudflare hacked." by a random 87k account moved NET -9% after hours; we follow fixed
