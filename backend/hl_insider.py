@@ -265,6 +265,13 @@ async def _news(coin: str) -> List[str]:
     tk = coin.split(":", 1)[-1]
     try:
         async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "Mozilla/5.0"}) as c:
+            from .move_alert import QUERY   # 12/12: xyz:CL (WTI) got Colgate headlines via the Yahoo ticker lookup
+            if tk in QUERY:
+                t = (await c.get("https://news.google.com/rss/search", params={
+                    "q": f"{QUERY[tk]} when:1d", "hl": "en-US", "gl": "US", "ceid": "US:en"})).text
+                heads = [html.unescape(h) for h in re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", t)
+                         if "Google News" not in h][:3]
+                return [tk] + heads
             if tk not in _name_cache:
                 r = await c.get("https://query1.finance.yahoo.com/v1/finance/search",
                                 params={"q": tk, "quotesCount": 1, "newsCount": 0})
