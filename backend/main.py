@@ -619,6 +619,9 @@ async def lifespan(app: FastAPI):
     from . import funding_short
     scheduler.add_job(funding_short.run_cycle, 'cron', day_of_week='mon', hour=0, minute=10,
                       id='funding_short_job', max_instances=1, coalesce=True)
+    from . import dip_buy   # Joris 13/12: paper lane, buy 3-sigma dips, 5 days
+    scheduler.add_job(dip_buy.run_cycle, 'cron', day_of_week='mon-fri', hour='7,21', minute=30,
+                      id='dip_buy_job', max_instances=1, coalesce=True)
     # archive every Reddit post the snapshot cron (:00/:30) sees, for a later mention-spike backtest
     from . import reddit_archive
     scheduler.add_job(reddit_archive.run_cycle, 'cron', minute='5,35',

@@ -510,6 +510,11 @@ async def weekly_summary():
     except Exception as e:
         logger.warning(f"pm_insider: funding_short weekly failed: {e}")
     try:
+        from .dip_buy import weekly_line as dip_line
+        lines.append(dip_line())
+    except Exception as e:
+        logger.warning(f"pm_insider: dip_buy weekly failed: {e}")
+    try:
         from .event_trader import _last_by_id
         rows = list(_last_by_id().values())
         cl = [r for r in rows if r["event"] in ("CLOSED", "PAPER_CLOSED") and r.get("cls") != "test_roundtrip"
