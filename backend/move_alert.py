@@ -62,7 +62,7 @@ LEVERAGED = {"SOXL", "SOXS", "KORU", "TQQQ", "NVDL", "MUU", "SNXX", "DRAM"}   # 
 ASIA = {"ZHIPU", "MINIMAX", "UNITREE", "CXMT", "KIOXIA", "SKHX", "SKHY", "SMSN", "HYUNDAI", "SOFTBANK",
         "GIGADEV", "KR200", "JP225", "EWY", "CAMBRICON"}
 # search terms for X / news when the ticker alone is ambiguous
-QUERY = {"BRENTOIL": '"Brent" OR "oil price" OR Hormuz', "CL": '"WTI" OR "oil price" OR "crude oil"',
+QUERY = {"BRENTOIL": '"Brent crude" OR "oil price" OR Hormuz', "CL": '"WTI" OR "oil price" OR "crude oil"',
          "NATGAS": '"natural gas" OR "natgas" OR LNG', "GOLD": '"gold price" OR "gold"', "SILVER": '"silver price"',
          "COPPER": '"copper price" OR copper', "PLATINUM": "platinum", "PALLADIUM": "palladium",
          "EUR": '"euro" OR EURUSD OR ECB', "GBP": '"pound" OR GBPUSD OR "Bank of England"', "JPY": '"yen" OR USDJPY OR BOJ',
