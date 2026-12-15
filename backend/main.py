@@ -1720,11 +1720,11 @@ async def serve_sentiment():
 
 
 @app.get("/api/sentiment")
-async def api_sentiment():
-    """Market mood meter (Joris 15/12). Display only."""
+async def api_sentiment(horizon: str = "maand"):
+    """Market mood meter (Joris 15/12). Display only. horizon = week | maand | jaar."""
     from . import sentiment
     try:
-        return await asyncio.to_thread(sentiment.get)
+        return await asyncio.to_thread(sentiment.get, horizon)
     except Exception as e:
         return JSONResponse({"error": str(e)[:200]}, status_code=500)
 
