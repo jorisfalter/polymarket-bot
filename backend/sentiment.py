@@ -82,7 +82,8 @@ def _compute() -> Dict:
     avg = sum(x["score"] for x in risk) / max(len(risk), 1)
     headline = ("Risk-off: de markten zakken" if avg <= -0.7 else "Risk-on: de markten stijgen" if avg >= 0.7
                 else "Status quo: geen duidelijke richting")
-    headline += ", en het is nerveus" if nerv >= len(out) / 2 else ", rustig" if nerv == 0 else ""
+    rn = sum(1 for x in risk if x["mood"] == "nerveus")
+    headline += ", en het is nerveus" if rn >= len(risk) / 2 else ", rustig" if rn == 0 else ""
     return {"ts": time.time(), "headline": headline, "risk_score": round(avg, 2), "ups": ups, "downs": downs,
             "nervous": nerv, "n": len(out), "fng": _fng(), "markets": out}
 
