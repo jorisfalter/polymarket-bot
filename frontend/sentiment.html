@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sentiment | AI Trading</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css?v=16">
+    <script src="/static/theme.js?v=2"></script>
+    <style>
+        .wrap { max-width: 980px; margin: 0 auto; padding: 16px; }
+        .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+        .top h1 { font-size: 20px; margin: 0; color: var(--text-primary); }
+        .top .live { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
+        a { color: var(--accent-secondary); }
+        .hero { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+        .hero .h { font-size: 22px; font-weight: 700; color: var(--text-primary); }
+        .gauge { position: relative; height: 12px; border-radius: 6px; margin: 16px 0 6px;
+                 background: linear-gradient(90deg, var(--accent-danger), var(--bg-tertiary) 50%, var(--accent-primary)); }
+        .gauge .m { position: absolute; top: -5px; width: 4px; height: 22px; background: var(--text-primary); border-radius: 2px; }
+        .glbl { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+        .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+        .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary); }
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        @media (max-width: 760px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 460px) { .grid { grid-template-columns: 1fr; } }
+        .card { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; padding: 14px; }
+        .card .n { font-weight: 700; color: var(--text-primary); }
+        .card .s { font-size: 11px; color: var(--text-muted); }
+        .tags { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+        .tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; }
+        .t-omhoog { background: rgba(0,200,120,.15); color: var(--accent-primary); }
+        .t-omlaag { background: rgba(255,80,80,.15); color: var(--accent-danger); }
+        .t-zijwaarts { background: var(--bg-tertiary); color: var(--text-secondary); }
+        .t-nerveus { background: rgba(255,170,0,.18); color: #e0a000; }
+        .t-stabiel { background: var(--bg-tertiary); color: var(--text-secondary); }
+        .t-stil { background: rgba(120,140,255,.15); color: var(--accent-secondary); }
+        .nums { display: flex; gap: 12px; font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+        .pos { color: var(--accent-primary); } .neg { color: var(--accent-danger); }
+        svg.sp { width: 100%; height: 40px; display: block; margin-top: 8px; }
+        .x { font-size: 11px; color: var(--text-muted); margin-top: 6px; }
+        .foot { font-size: 11px; color: var(--text-muted); margin-top: 14px; line-height: 1.5; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="top">
+        <h1>🌡️ Sentiment</h1>
+        <div class="live"><span id="upd">laden…</span> · <a href="/positions">posities</a> · <a href="/hyperliquid">insiders</a> · <a href="/crypto">crypto</a></div>
+    </div>
+    <div class="hero">
+        <div class="h" id="headline">…</div>
+        <div class="gauge"><div class="m" id="needle" style="left:50%"></div></div>
+        <div class="glbl"><span>risk-off</span><span>status quo</span><span>risk-on</span></div>
+        <div class="chips" id="chips"></div>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div class="foot">
+        <b>Richting</b>: beweging over 20 handelsdagen, gedeeld door de normale 20-dagenbeweging van die markt (1 jaar).
+        Vanaf +0,7 is het omhoog, vanaf −0,7 omlaag, daartussen zijwaarts.
+        <b>Stemming</b>: hoe hard de markt de laatste 20 dagen beweegt tegenover normaal
+        (≥1,4× nerveus, ≤0,75× stil). Voor de VS geldt de VIX: hoger dan 80% van het jaar is nerveus.
+        Dit is een thermometer, geen signaal: hieruit volgt geen trade.
+    </div>
+</div>
+<script>
+const pct = (v, y) => y ? `${v >= 0 ? '+' : ''}${v.toFixed(2)}pt` : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+const cls = v => v >= 0 ? 'pos' : 'neg';
+function spark(a) {
+    const mn = Math.min(...a), mx = Math.max(...a), w = 300, h = 40;
+    const pts = a.map((v, i) => `${(i / (a.length - 1) * w).toFixed(1)},${(h - 2 - (v - mn) / ((mx - mn) || 1) * (h - 4)).toFixed(1)}`).join(' ');
+    const col = a[a.length - 1] >= a[0] ? 'var(--accent-primary)' : 'var(--accent-danger)';
+    return `<svg class="sp" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="1.6" points="${pts}"/></svg>`;
+}
+async function load() {
+    try {
+        const d = await (await fetch('/api/sentiment')).json();
+        if (d.error) throw new Error(d.error);
+        document.getElementById('headline').textContent = d.headline;
+        const pos = Math.max(0, Math.min(100, 50 + d.risk_score / 2.5 * 50));
+        document.getElementById('needle').style.left = `calc(${pos}% - 2px)`;
+        const c = [`${d.downs} omlaag`, `${d.ups} omhoog`, `${d.nervous}/${d.n} nerveus`];
+        if (d.fng) c.push(`Crypto Fear & Greed: ${d.fng.value} (${d.fng.label}), week geleden ${d.fng.week_ago}`);
+        document.getElementById('chips').innerHTML = c.map(x => `<span class="chip">${x}</span>`).join('');
+        document.getElementById('grid').innerHTML = d.markets.map(m => `
+            <div class="card">
+                <div class="n">${m.name}</div><div class="s">${m.sub}</div>
+                <div class="tags"><span class="tag t-${m.direction}">${m.direction}</span><span class="tag t-${m.mood}">${m.mood}</span></div>
+                <div class="nums"><span>1d <b class="${cls(m.d1)}">${pct(m.d1, m.yield)}</b></span><span>5d <b class="${cls(m.d5)}">${pct(m.d5, m.yield)}</b></span><span>20d <b class="${cls(m.d20)}">${pct(m.d20, m.yield)}</b></span></div>
+                ${spark(m.spark)}
+                <div class="x">${m.extra || `beweegt ${m.vol_ratio.toFixed(1)}× normaal`}</div>
+            </div>`).join('');
+        document.getElementById('upd').textContent = 'bijgewerkt ' + new Date(d.ts * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'});
+    } catch (e) {
+        document.getElementById('upd').textContent = 'fout: ' + e.message;
+    }
+}
+load(); setInterval(load, 300000);
+</script>
+</body>
+</html>

@@ -1713,6 +1713,22 @@ async def serve_hyperliquid():
     )
 
 
+@app.get("/sentiment")
+async def serve_sentiment():
+    return FileResponse("frontend/sentiment.html",
+                        headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
+@app.get("/api/sentiment")
+async def api_sentiment():
+    """Market mood meter (Joris 15/12). Display only."""
+    from . import sentiment
+    try:
+        return await asyncio.to_thread(sentiment.get)
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:200]}, status_code=500)
+
+
 @app.get("/hl-markets")
 async def serve_hl_markets():
     return FileResponse(
