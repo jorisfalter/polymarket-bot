@@ -514,6 +514,11 @@ async def weekly_summary():
         lines.append(dip_line())
     except Exception as e:
         logger.warning(f"pm_insider: dip_buy weekly failed: {e}")
+    try:
+        from .vol_premium import weekly_line as vp_line
+        lines.append(vp_line())
+    except Exception as e:
+        logger.warning(f"pm_insider: vol_premium weekly failed: {e}")
     try:   # 15/12 (Joris "bouwen maar"): Chipotle grill tracker, until the Q4 report (early Feb 2027)
         import json as _j
         p = Path(__file__).resolve().parent.parent / "data" / "cmg_tracker.jsonl"

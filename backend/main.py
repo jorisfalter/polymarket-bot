@@ -622,6 +622,9 @@ async def lifespan(app: FastAPI):
     from . import dip_buy   # Joris 13/12: paper lane, buy 3-sigma dips, 5 days
     scheduler.add_job(dip_buy.run_cycle, 'cron', day_of_week='mon-fri', hour='7,21', minute=30,
                       id='dip_buy_job', max_instances=1, coalesce=True)
+    from . import vol_premium   # Joris 15/12: paper lane, long SVXY when the VIX is in its top 20%, 20 days
+    scheduler.add_job(vol_premium.run_cycle, 'cron', day_of_week='mon-fri', hour=21, minute=35,
+                      id='vol_premium_job', max_instances=1, coalesce=True)
     # archive every Reddit post the snapshot cron (:00/:30) sees, for a later mention-spike backtest
     from . import reddit_archive
     scheduler.add_job(reddit_archive.run_cycle, 'cron', minute='5,35',
