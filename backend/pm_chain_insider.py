@@ -514,6 +514,23 @@ async def weekly_summary():
         lines.append(dip_line())
     except Exception as e:
         logger.warning(f"pm_insider: dip_buy weekly failed: {e}")
+    try:   # 15/12 (Joris "bouwen maar"): Chipotle grill tracker, until the Q4 report (early Feb 2027)
+        import json as _j
+        p = Path(__file__).resolve().parent.parent / "data" / "cmg_tracker.jsonl"
+        rows = [_j.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+        if rows and datetime.now(timezone.utc) < datetime(2027, 2, 15, tzinfo=timezone.utc):
+            wk = [r for r in rows if datetime.fromisoformat(r["ts"]).timestamp() >= since]
+            g = [r["reddit"]["grill_24h"] for r in wk if r.get("reddit")]
+            tr = (rows[-1].get("trends") or {}).get("chipotle") or {}
+            t = "• Chipotle-grill: "
+            t += f"Reddit {sum(g) / len(g):.0f} grill-posts/dag" if g else "Reddit n.v.t."
+            if tr:
+                t += f", Google 'chipotle' 7d {tr['avg7']} vs vorige maand {tr['avg_prev28']}"
+            if rows[-1].get("app_rank"):
+                t += f", app #{rows[-1]['app_rank']} Food & Drink"
+            lines.append(t)
+    except Exception as e:
+        logger.warning(f"pm_insider: cmg weekly failed: {e}")
     try:
         from .event_trader import _last_by_id
         rows = list(_last_by_id().values())

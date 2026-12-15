@@ -51,8 +51,16 @@ F15_OPEN, F60_OPEN = 0.08, 0.10                  # stocks in the first 30 min of
 # 9/12: 14:33-14:41 UTC gave USAR +5% and +11%, GME +5.2%, MU +5.0% (opening price discovery
 # against the overnight HL price, no news); the open is the noisiest half hour of the day.
 COOLDOWN_S = 3 * 3600                           # per market, unless the move extends by another floor
-MAX_PER_DAY = 10
-BYPASS_Z = 12      # 10/12: past the cap only the exceptional moves go out (NVDA +5.4% z=17.7 was swallowed 9/12)
+MAX_PER_DAY = 5    # 15/12 (Joris: "waarom zoveel tg berichten"): 17 alerts on 14-15/12, was 10
+BYPASS_Z = 20      # 10/12: past the cap only exceptional moves (NVDA z=17.7 swallowed 9/12); 15/12: 12 let 12/17 through
+MIN_EXT_S = 1800   # 15/12: an extension needs 30 min since the last alert (NET +5.8% then +8.9% 11 min apart)
+ALIAS = {"ANTH": "ANT"}
+
+
+def _under(coin: str) -> str:
+    """15/12: xyz:EWY and io:EWY are one market for alerting (EWY gave 4 messages in 30 min)."""
+    t = coin.split(":", 1)[-1]
+    return ALIAS.get(t, t)
 CLUSTER_N = 4                                   # >= 4 markets in one minute -> one bundled message
 
 MACRO = {"JPY", "EUR", "GBP", "XYZ100", "SP500", "KR200", "JP225", "NIFTY", "EWY", "EWJ", "EWZ", "EWT",
@@ -96,7 +104,9 @@ def _restore():
         if r.get("event") != "ALERT":
             continue
         if now - r.get("ts_epoch", 0) < COOLDOWN_S:
-            _last[r["coin"]] = {"ts": r["ts_epoch"], "value": r.get("value"), "up": r.get("move", 0) > 0}
+            u = _under(r["coin"])
+            prev = _last.get(u, {}).get("values", {})
+            _last[u] = {"ts": r["ts_epoch"], "values": {**prev, r["coin"]: r.get("value")}, "up": r.get("move", 0) > 0}
         if r.get("sent") and r["ts"] not in sends:   # one Telegram per cluster
             sends.add(r["ts"])
             _day[r["ts"][:10]] = _day.get(r["ts"][:10], 0) + 1
@@ -324,12 +334,13 @@ def _scan(u: Dict) -> List[Dict]:
                     best = {"coin": c, "win_min": w // 60, "move": r, "z": z, "floor": floor}
         if not best:
             continue
-        last = _last.get(c)
+        last = _last.get(_under(c))
         if last and time.time() - last["ts"] < COOLDOWN_S:
             # only again if it moved another full floor beyond the last alert, same direction
-            if last.get("value") is None:
+            lv = last.get("values", {}).get(c)
+            if lv is None or time.time() - last["ts"] < MIN_EXT_S:
                 continue
-            ext = v / last["value"] - 1
+            ext = v / lv - 1
             # 10/12: the extension must be in the direction of the LAST alert; a reversal is not
             # news (silver -2.2%, +2.1%, -2.1%, +2.8% after the Fed gave four messages).
             if not (abs(ext) >= best["floor"] and (ext > 0) == last.get("up", best["move"] > 0)
@@ -338,7 +349,13 @@ def _scan(u: Dict) -> List[Dict]:
         best.update({"value": v, "mark": u[c]["mark"], "vol24": u[c]["vol"], "kind": _kind(c),
                      "us_hours": _us_hours(now)})
         hits.append(best)
-    return hits
+    # 15/12: one line per underlying (xyz:SNDK + io:SNDK = same move); keep the strongest
+    by = {}
+    for h in hits:
+        u = _under(h["coin"])
+        if u not in by or h["z"] > by[u]["z"]:
+            by[u] = h
+    return list(by.values())
 
 
 def _context(h: Dict) -> Dict:
@@ -408,7 +425,7 @@ async def run_cycle():
         return
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for h in hits:
-        _last[h["coin"]] = {"ts": time.time(), "value": h["value"], "up": h["move"] > 0}
+        _last[_under(h["coin"])] = {"ts": time.time(), "values": {h["coin"]: h["value"]}, "up": h["move"] > 0}
     if _day.get(day, 0) >= MAX_PER_DAY and max(h["z"] for h in hits) < BYPASS_Z:
         for h in hits:
             _append({"event": "ALERT", "ts": datetime.now(timezone.utc).isoformat(), "ts_epoch": time.time(),
