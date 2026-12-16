@@ -158,6 +158,11 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
         return None
     m = _markets[coin]
     pos_usd = abs(pos) * m["px"]
+    try:
+        hedge = await _hedge(c, user, coin, pos, pos_usd, coins, dex, st)
+    except Exception as e:
+        logger.debug(f"hl_insider: hedge lookup failed: {e}")
+        hedge = None
     deposits = sum(float(e["delta"].get("usdc") or e["delta"].get("usdcValue") or e["delta"].get("amount") or 0)
                    for e in ledger if e["delta"].get("type") in ("deposit", "send", "spotTransfer", "accountClassTransfer")
                    and e["delta"].get("destination", user).lower() == user.lower())
@@ -177,7 +182,35 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
             "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
             "net_6h_usd": round(net_usd), "pct_of_oi": round(pos_usd / m["oi_usd"] * 100, 1) if m["oi_usd"] else None,
             "wallet_age_days": round(age_d, 1), "coins_traded": sorted(coins), "deposits_usd": round(deposits),
-            "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"])}
+            "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"]), "hedge": hedge}
+
+
+# 16/12 xyz:SKHY: a fresh wallet "short $668k" was also long $709k xyz:SKHX (the other SK Hynix
+# listing) = a spread trade between two listings, no view on the stock. Opposite positions on
+# other non-macro markets worth >= HEDGE_MIN of the flagged one -> pair trade, no Telegram.
+# Index/FX legs (MACRO) don't count: shorting XYZ100 against a single stock is a beta hedge,
+# the single-stock bet can still be inside information.
+HEDGE_MIN = 0.5
+
+
+async def _hedge(c, user, coin, pos, pos_usd, coins, dex, st) -> Optional[Dict]:
+    states = {dex: st}
+    for other in coins:
+        d = _markets.get(other, {}).get("dex", "")
+        if d not in states:
+            states[d] = await _info(c, {"type": "clearinghouseState", "user": user, **({"dex": d} if d else {})})
+    legs = []
+    for s in states.values():
+        for p in s["assetPositions"]:
+            q = p["position"]
+            oc, szi = q["coin"], float(q["szi"])
+            if oc == coin or szi == 0 or (szi > 0) == (pos > 0) or oc.split(":", 1)[-1] in MACRO:
+                continue
+            legs.append((oc, abs(float(q["positionValue"]))))
+    usd = sum(v for _, v in legs)
+    if not legs:
+        return None
+    return {"coins": [l[0] for l in legs], "usd": round(usd), "ratio": round(usd / max(pos_usd, 1), 2)}
 
 
 async def _funder(c: httpx.AsyncClient, user: str, ledger: List[Dict]) -> Optional[Dict]:
@@ -311,6 +344,8 @@ async def _alert(rec: Dict):
     # Joris 5/12 "te veel kaf": 18 Telegrams in 3 days, none looked like inside information.
     # Lesson BE/PANW/AMD: small deposit + 8-10x leverage = gambler. Telegram only for a deposit
     # >= $50k at <= 5x (position / account value); the rest stays in the journal + Friday summary.
+    if (rec.get("hedge") or {}).get("ratio", 0) >= HEDGE_MIN:
+        return  # pair/spread trade: journal + page only
     lev = rec["position_usd"] / max(rec.get("account_value") or 0, 1)
     if not huge and (rec.get("deposits_usd", 0) < MIN_TG_DEPOSIT or lev > MAX_TG_LEVERAGE):
         return
