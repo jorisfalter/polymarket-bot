@@ -208,6 +208,10 @@ De news-first laag bovenop de prijs-trigger-bots (2026-09-07): een **uurlijkse c
 
 **Consumer sentinel (dagelijks 14:40 UTC, 2026-11-02)**: zelfde opzet (cron als `app`, zelfde token), maar `scripts/consumer_sentinel.sh` + missie `scripts/consumer_sentinel.md`. Leest consumer-signalen (`scripts/fetch_consumer.py`: Google News, App Store-charts, Google Trends), beoordeelt needle mover vs marktwaarde en information parity, en schrijft via `docker exec polymarket-insider python -m backend.consumer_lane add` naar `data/consumer_theses.jsonl`. **Geen Telegram** — alleen het /stocks-paneel. Log: `/home/app/sentinel/consumer_runs.log`.
 
+## Dumb Money Discord-scan (nachtelijk, draait op de MAC — sinds 2026-12-17)
+
+Joris volgt de Dumb Money Discord (Chris Camillo, "social arb") voor ideeën. Alleen de Mac kan erbij (zijn ingelogde Chrome), dus: launchd `com.joris.dumbmoney-scan` (03:30 lokale tijd; mist de Mac dat moment, dan draait hij bij wakker worden) → `scripts/discord_scan.sh` → headless `claude -p --chrome` met missie `scripts/discord_scan.md` → `scripts/discord_collect.js` in een eigen tabblad (alleen lezen, nooit posten) → JSONL van de laatste 24u naar de VPS in `/opt/polymarket-insider/data/discord_dumbmoney/<datum>.jsonl` (velden ts, channel, author, text, link, tickers, reply_to) + samenvatting via `bot-msg polymarket-insider`. Bij falen gaat er een Telegram via `tg-joris`. Logs op de Mac: `~/Library/Logs/dumbmoney-scan/`. Vereist: Mac aan en Chrome open. Bevindingen 2026-12-06: het team (Camillo/Hanson/Jordan) post zelf niet in de Discord (Dave laatst 5/2025; "echte Chris stuurt nooit berichten", alle Chris-accounts zijn imposters). Teamsignaal = alleen de MEE6-tweetfeed in #tweets, en die komt ná X. De rest is community-ruis met een lage hit-rate. Negeer pumps zoals SILEF met @everyone.
+
 ## Manual analysis flows (the 3 dashboard buttons)
 
 User strongly prefers **click-to-trigger** over cron for analysis. Reason: findings need human judgment; daily robot pings get ignored. See `memory/feedback_manual_analysis_workflows.md`.
