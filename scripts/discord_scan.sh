@@ -19,10 +19,10 @@ if ! pgrep -xq "Google Chrome"; then
   echo "Chrome draait niet" > "$OUTDIR/error.txt"
 else
   cd "$REPO"
-  # Long-lived headless auth (claude setup-token) — the interactive login
-  # expires and can't be renewed unattended. File is 600, never in git.
-  TOKEN_FILE="$HOME/.claude/dumbmoney_scan_oauth_token"
-  [ -s "$TOKEN_FILE" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
+  # NO setup-token here: with CLAUDE_CODE_OAUTH_TOKEN the Chrome tools are
+  # absent (tested 2026-12-18: 0 vs 20 tools). Uses the normal claude.ai
+  # login; when that expires Joris runs `claude auth login` on the Mac.
+  unset CLAUDE_CODE_OAUTH_TOKEN
   /Users/joris/.local/bin/claude -p "$(cat scripts/discord_scan.md)
 
 OUTDIR=$OUTDIR" \
