@@ -622,6 +622,9 @@ async def lifespan(app: FastAPI):
     from . import dip_buy   # Joris 13/12: paper lane, buy 3-sigma dips, 5 days
     scheduler.add_job(dip_buy.run_cycle, 'cron', day_of_week='mon-fri', hour='7,21', minute=30,
                       id='dip_buy_job', max_instances=1, coalesce=True)
+    from . import hl_follow_paper   # Joris 18/12: follow every Telegram-sent HL insider flag on paper, 72h
+    scheduler.add_job(hl_follow_paper.run_cycle, 'interval', minutes=15, id='hl_follow_paper_job',
+                      max_instances=1, coalesce=True)
     from . import vol_premium   # Joris 15/12: paper lane, long SVXY when the VIX is in its top 20%, 20 days
     scheduler.add_job(vol_premium.run_cycle, 'cron', day_of_week='mon-fri', hour=21, minute=35,
                       id='vol_premium_job', max_instances=1, coalesce=True)

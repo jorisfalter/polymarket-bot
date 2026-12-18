@@ -53,6 +53,12 @@ BIG_USD = 1_000_000            # one taker order (fills grouped by tx hash) this
 BIG_USD_MAJOR = 5_000_000      # BTC/ETH/... have far more $1M orders; higher bar there
 BIG_FLUSH_S = 5
 MAX_ALERTS_PER_DAY = 15        # safety net against a bug flooding Telegram; real volume is ~2-3/day (Joris 2/12)
+# 18/12 (Joris "actiever naar insider trades zoeken"): every HIP-3 trade with both wallets, so after a
+# big move we can see who was positioned before it and find wallets that are early more than once.
+TAPE_DIR = DATA / "hl_tape"
+TAPE_FLUSH_S = 60
+_tape: List[str] = []
+_tape_flushed = [0.0]
 SERVICE_MIN_DESTS = 50         # funder that sent to this many wallets = exchange/app, not a person
 
 _state = {"last_msg": 0.0, "subs": 0, "started": 0.0, "candidates": 0, "flags": 0, "last_stale_alert": 0.0}
@@ -460,6 +466,9 @@ async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
             continue
         usd = float(t["px"]) * float(t["sz"])
         _track_big(t, usd, now)
+        if ":" in coin:
+            _tape.append(json.dumps({"t": t["time"], "c": coin, "px": t["px"], "sz": t["sz"], "s": t["side"],
+                                     "b": t["users"][0], "x": t["users"][1]}, separators=(",", ":")))
         if _markets[coin].get("major"):
             continue
         buyer, seller = t["users"]
@@ -491,6 +500,21 @@ async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
             logger.warning(f"hl_insider FLAG {coin} {rec['side']} ${rec['position_usd']:,} wallet {rec['wallet_age_days']}d")
             if rec["pattern"] == "deposit_then_bet":
                 await _alert(rec)  # rolling_winnings: journal + outcomes only, no Telegram
+
+
+def _flush_tape(force: bool = False):
+    if not _tape or (not force and time.time() - _tape_flushed[0] < TAPE_FLUSH_S):
+        return
+    import gzip
+    try:
+        TAPE_DIR.mkdir(exist_ok=True)
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with gzip.open(TAPE_DIR / f"{day}.jsonl.gz", "at") as f:
+            f.write("\n".join(_tape) + "\n")
+    except Exception as e:
+        logger.warning(f"hl_insider: tape write failed: {e}")
+    _tape.clear()
+    _tape_flushed[0] = time.time()
 
 
 def _prune():
@@ -546,6 +570,7 @@ async def run_forever():
                         if msg.get("channel") == "trades":
                             await _on_trades(c, msg["data"])
                         _flush_big(time.time())
+                        _flush_tape()
                         if len(_flows) > 200_000:
                             _prune()
                     _prune()
