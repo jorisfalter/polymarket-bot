@@ -91,6 +91,16 @@ def _result(side: str, entry: float, exit_px: float, funding_pct: float) -> Dict
             "pnl_usd": round(NOTIONAL * net / 100, 2)}
 
 
+def _score(f: Dict, journal: List[Dict]):
+    if f.get("confidence"):
+        return f["confidence"]["score"]
+    try:   # flags from before 18/12: same score, computed afterwards from the journal
+        from .hl_insider import _confidence
+        return _confidence(f, journal)["score"]
+    except Exception:
+        return None
+
+
 def run_cycle():
     flags_rows = _rows(FLAGS)
     flags = {r["ts"]: r for r in flags_rows if r.get("event") == "FLAG"}
@@ -114,7 +124,8 @@ def run_cycle():
                 continue   # no 72h price logged (flag too recent or before outcome tracking)
             rec = {"event": "ENTER", "id": f"{f['coin']}:{ts[:16]}", "flag_ts": ts, "origin": origin,
                    "user": f["user"], "coin": f["coin"], "side": f["side"], "entry": f["px"],
-                   "flag_usd": f["position_usd"], "ts": datetime.now(timezone.utc).isoformat()}
+                   "flag_usd": f["position_usd"], "score": _score(f, flags_rows),
+                   "ts": datetime.now(timezone.utc).isoformat()}
             _append(rec)
             mine.append(rec)
             keys.add((f["user"], f["coin"]))
@@ -139,7 +150,7 @@ def run_cycle():
                 fund = 0.0
             res = _result(e["side"], e["entry"], exit_px, fund)
             _append({"event": "EXIT", "id": e["id"], "origin": e["origin"], "coin": e["coin"], "side": e["side"],
-                     "user": e["user"], "entry": e["entry"], "exit": exit_px, **res,
+                     "user": e["user"], "entry": e["entry"], "exit": exit_px, "score": e.get("score"), **res,
                      "ts": datetime.now(timezone.utc).isoformat()})
             logger.info(f"hl_follow: closed {e['id']} net {res['net_pct']:+.2f}%")
 
@@ -168,8 +179,10 @@ def get_status() -> Dict:
     exits = [r for r in rows if r["event"] == "EXIT"]
     done = {r["id"] for r in exits}
     out = {"open": [r for r in rows if r["event"] == "ENTER" and r["id"] not in done]}
-    for origin in ("live", "backfill"):
-        ex = [r for r in exits if r["origin"] == origin]
+    groups = {"live": lambda r: r["origin"] == "live", "backfill": lambda r: r["origin"] == "backfill",
+              "score4plus": lambda r: (r.get("score") or 0) >= 4, "score0to3": lambda r: (r.get("score") or 0) < 4}
+    for origin, keep in groups.items():
+        ex = [r for r in exits if keep(r)]
         eps = _episodes(ex) if ex else []
         out[origin] = {"n": len(ex), "episodes": len(eps),
                        "avg_net_pct": round(S.mean(r["net_pct"] for r in ex), 2) if ex else None,
@@ -186,6 +199,9 @@ def weekly_line() -> str:
     if lv["n"]:
         t += f" ({lv['episodes']} episodes), gem. {lv['avg_net_pct']:+.1f}% netto, {int(lv['win_rate'] * 100)}% raak"
     t += f"; {len(st['open'])} open"
+    hi = st["score4plus"]
+    if hi["n"]:
+        t += f"; score ≥4: {hi['avg_episode_pct']:+.1f}% per episode (n={hi['episodes']})"
     if bf["n"]:
         t += f" (terugblik 30/11-15/12: {bf['avg_episode_pct']:+.1f}% per episode, n={bf['episodes']})"
     return t

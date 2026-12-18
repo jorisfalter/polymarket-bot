@@ -164,6 +164,8 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
         return None
     m = _markets[coin]
     pos_usd = abs(pos) * m["px"]
+    cf = [f for f in fills if f["coin"] == coin]
+    exec_ = {"fills": len(cf), "maker_pct": round(100 * sum(not f.get("crossed", True) for f in cf) / len(cf)) if cf else None}
     try:
         hedge = await _hedge(c, user, coin, pos, pos_usd, coins, dex, st)
     except Exception as e:
@@ -188,7 +190,49 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
             "side": "long" if pos > 0 else "short", "position_usd": round(pos_usd),
             "net_6h_usd": round(net_usd), "pct_of_oi": round(pos_usd / m["oi_usd"] * 100, 1) if m["oi_usd"] else None,
             "wallet_age_days": round(age_d, 1), "coins_traded": sorted(coins), "deposits_usd": round(deposits),
-            "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"]), "hedge": hedge}
+            "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"]), "hedge": hedge,
+            "exec": exec_}
+
+
+# 18/12 (Joris "een expertise / confidence score"): conviction score 0-8 shown on Telegram.
+# Leverage: gamblers sit at 10-20x, conviction at <= 3x. Size. Cluster: other fresh wallets on the same
+# market + side within 48h (EWY 12-14/12: three wallets, ~$1M each, 0.6-2x -> -14.5%).
+# Backtest on the 136 flags 30/11-15/12 (72h, in the wallet's direction; picked after seeing EWY, so
+# not proof): score 0-3 n=121 +0.8%, 50% right; score >= 4 n=15 +3.9%, 80% right.
+# Execution (split order / maker share) is logged and shown but not scored until it is tested.
+def _confidence(rec: Dict, journal: List[Dict]) -> Dict:
+    lev = rec["position_usd"] / max(rec.get("account_value") or 0, 1)
+    t = datetime.fromisoformat(rec["ts"]).timestamp()
+    others = {r["user"]: r["position_usd"] for r in journal
+              if r.get("event") == "FLAG" and r["coin"] == rec["coin"] and r["side"] == rec["side"]
+              and r["user"] != rec["user"] and 0 <= t - datetime.fromisoformat(r["ts"]).timestamp() < 48 * 3600}
+    p_lev = 3 if lev <= 1.5 else 2 if lev <= 3 else 1 if lev <= 5 else 0 if lev <= 10 else -2
+    p_size = 2 if rec["position_usd"] >= 1e6 else 1 if rec["position_usd"] >= 250e3 else 0
+    p_cl = 3 if len(others) >= 2 else 2 if others else 0
+    return {"score": max(0, p_lev + p_size + p_cl), "lev": round(lev, 1), "p_lev": p_lev, "p_size": p_size,
+            "p_cluster": p_cl, "cluster_wallets": len(others) + 1 if others else 0,
+            "cluster_usd": round(sum(others.values()) + rec["position_usd"]) if others else 0}
+
+
+def _conf_lines(rec: Dict) -> str:
+    c = rec.get("confidence")
+    if not c:
+        return ""
+    lev = c["lev"]
+    lev_lbl = ("lage hefboom = overtuiging" if lev <= 3 else "middelmatige hefboom" if lev <= 10
+               else "hoge hefboom = gokker")
+    out = ""
+    if c["cluster_wallets"]:
+        out += (f"🔁 <b>{c['cluster_wallets']}e verse wallet in 48u</b> die {rec['side'].upper()} gaat op deze markt "
+                f"(samen ${c['cluster_usd']:,})\n")
+    ex = rec.get("exec") or {}
+    exe = ""
+    if ex.get("fills"):
+        exe = f"; uitvoering {ex['fills']} fills, {ex['maker_pct']}% limietorders"
+    lvl = "hoog" if c["score"] >= 5 else "middel" if c["score"] >= 3 else "laag"
+    out += (f"🎯 Overtuigingsscore <b>{c['score']}/8 ({lvl})</b>: hefboom {lev}× ({lev_lbl}), "
+            f"positie ${rec['position_usd']:,}{exe}\n")
+    return out
 
 
 # 16/12 xyz:SKHY: a fresh wallet "short $668k" was also long $709k xyz:SKHX (the other SK Hynix
@@ -387,6 +431,7 @@ async def _alert(rec: Dict):
                f"Wallet {rec['wallet_age_days']} dagen oud, handelde enkel: {_esc(', '.join(rec['coins_traded']))}\n"
                f"Gestort ~${rec['deposits_usd']:,}, laatste storting {rec['hours_since_last_deposit']}u voor de trade\n"
                f"{_funder_line(rec.get('funder'))}"
+               f"{_conf_lines(rec)}"
                f"{news}"
                f"<a href=\"https://app.hyperliquid.xyz/trade/{coin}\">markt</a> · "
                f"<a href=\"https://hypurrscan.io/address/{rec['user']}\">wallet</a>\n"
@@ -496,7 +541,12 @@ async def _on_trades(c: httpx.AsyncClient, trades: List[Dict]):
             continue
         if rec:
             _state["flags"] += 1
+            try:
+                rec["confidence"] = _confidence(rec, journal)
+            except Exception as e:
+                logger.debug(f"hl_insider: confidence failed: {e}")
             _append(rec)
+            journal.append(rec)
             logger.warning(f"hl_insider FLAG {coin} {rec['side']} ${rec['position_usd']:,} wallet {rec['wallet_age_days']}d")
             if rec["pattern"] == "deposit_then_bet":
                 await _alert(rec)  # rolling_winnings: journal + outcomes only, no Telegram
