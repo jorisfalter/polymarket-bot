@@ -271,7 +271,12 @@ def _x_search(q: str) -> List[Dict]:
 
 def _news(q: str) -> List[str]:
     names = re.findall(r'"([^"]+)"', q)
-    q = " OR ".join(f'"{n}"' for n in names) if names else q.replace("$", "")
+    syms = re.findall(r"\$([A-Z0-9]+)", q)
+    if names and syms:
+        # 22/12: MSTR's name is "Strategy" and matched NYC/CDC "strategy" headlines; require a market word
+        q = f'({" OR ".join(chr(34) + n + chr(34) for n in names)}) ({syms[0]} OR stock OR shares)'
+    else:
+        q = " OR ".join(f'"{n}"' for n in names) if names else q.replace("$", "")
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": f"{q} when:1d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
     try:
