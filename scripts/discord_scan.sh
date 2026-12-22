@@ -7,7 +7,25 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DAYS="${1:-1}"
 DAY=$(date -u +%F)
-OUTDIR="$HOME/Library/Logs/dumbmoney-scan/$DAY"
+BASE="$HOME/Library/Logs/dumbmoney-scan"
+OUTDIR="$BASE/$DAY"
+
+# Catch-up: if earlier nights failed, cover everything since the last
+# successful scan (max 7 days). 20-21/12 were lost to a missing network.
+LAST=$(ls -d "$BASE"/20??-??-?? 2>/dev/null | grep -v "/$DAY\$" | while read d; do
+  [ -s "$d/scan.jsonl" ] && basename "$d"; done | tail -1)
+if [ -n "$LAST" ]; then
+  GAP=$(( ( $(date -u -j -f %F "$DAY" +%s) - $(date -u -j -f %F "$LAST" +%s) ) / 86400 ))
+  [ "$GAP" -gt 7 ] && GAP=7
+  [ "$GAP" -gt "$DAYS" ] && DAYS=$GAP
+fi
+
+# The Mac wakes for launchd before Wi-Fi is up (ENOTFOUND on 20-21/12):
+# wait up to 15 min for the API to resolve.
+for i in $(seq 1 30); do
+  host -W 3 api.anthropic.com >/dev/null 2>&1 && break
+  sleep 30
+done
 LOG="$HOME/Library/Logs/dumbmoney-scan/runs.log"
 VPS=app@100.102.30.80
 mkdir -p "$OUTDIR"

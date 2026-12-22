@@ -42,6 +42,18 @@
       return oldest;
     };
     const sc = document.querySelector('[class*="messagesWrapper"] [class*="scroller"]');
+    // Channels with unread messages open at the first unread, not at the
+    // newest: first go down to the present (22/12: #tweets gave 0 rows).
+    let stable = 0, lastH = -1;
+    for (let i = 0; i < 30 && sc; i++) {
+      grab();
+      const jump = [...document.querySelectorAll('[class*="jumpToPresent"], [class*="messagesWrapper"] button')]
+        .find(b => /jump to present/i.test(b.innerText || b.getAttribute('aria-label') || ''));
+      if (jump) { jump.click(); stable = 0; await sleep(1500); continue; }
+      sc.scrollTop = sc.scrollHeight; await sleep(1000);
+      if (sc.scrollHeight === lastH) { if (++stable >= 2) break; } else stable = 0;
+      lastH = sc.scrollHeight;
+    }
     let prev = null, same = 0, oldest = grab();
     for (let i = 0; i < 40 && oldest > cutoff && sc; i++) {
       sc.scrollTop = 0; await sleep(1300); oldest = grab();
