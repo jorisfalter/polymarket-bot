@@ -36,9 +36,15 @@ ACTION = re.compile(r"clarif|den(y|ies|ied)|confirm|statement|directive|order|em
                     r"walks? back|new guidance|deadline|ban|mandat|warns? again|reverses?", re.I)
 
 
+# 24/12: "CISA Orders Urgent Fixes for Two Quantum CatDV Zero-Days" (Quantum Corp software) came through:
+# the headline itself must be about cryptography, "quantum" alone is not enough
+CRYPTO_TOPIC = re.compile(r"post-quantum|quantum[- ](comput|safe|resist|proof|threat|attack|break|crack)|"
+                          r"elliptic|ECDSA|secp256k1|\bRSA\b|cryptograph|encryption|\bPQC\b|Q-Day", re.I)
+
+
 def _agency_alert(h: str, st: dict) -> bool:
     m = AGENCY.search(h)
-    if not m:
+    if not m or not CRYPTO_TOPIC.search(h):
         return False
     official = bool(re.search(r"\(\.gov\)|- (National Security Agency|NIST|CISA|The White House|SEC\.gov)", h))
     if not official and not ACTION.search(h):
