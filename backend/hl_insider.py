@@ -143,6 +143,12 @@ async def _load_markets(c: httpx.AsyncClient) -> Dict[str, Dict]:
     return out
 
 
+def _acct_lev(rec: Dict) -> float:
+    """24/12 HOOD: wallet bought $1.38M GOOGL a minute before $309k HOOD on $341k; position/account said 0.9x,
+    the account was at 5x. Use all open positions on the dex (totalNtlPos) when logged."""
+    return max(rec["position_usd"], rec.get("total_ntl") or 0) / max(rec.get("account_value") or 0, 1)
+
+
 async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: float) -> Optional[Dict]:
     """Fresh + concentrated + still holding? Returns the flag record or None."""
     ledger = await _info(c, {"type": "userNonFundingLedgerUpdates", "user": user, "startTime": 0})
@@ -191,7 +197,7 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
             "net_6h_usd": round(net_usd), "pct_of_oi": round(pos_usd / m["oi_usd"] * 100, 1) if m["oi_usd"] else None,
             "wallet_age_days": round(age_d, 1), "coins_traded": sorted(coins), "deposits_usd": round(deposits),
             "px": m["px"], "account_value": float(st["marginSummary"]["accountValue"]), "hedge": hedge,
-            "exec": exec_}
+            "total_ntl": round(float(st["marginSummary"].get("totalNtlPos") or 0)), "exec": exec_}
 
 
 # 18/12 (Joris "een expertise / confidence score"): conviction score 0-8 shown on Telegram.
@@ -201,7 +207,7 @@ async def _wallet_check(c: httpx.AsyncClient, user: str, coin: str, net_usd: flo
 # not proof): score 0-3 n=121 +0.8%, 50% right; score >= 4 n=15 +3.9%, 80% right.
 # Execution (split order / maker share) is logged and shown but not scored until it is tested.
 def _confidence(rec: Dict, journal: List[Dict]) -> Dict:
-    lev = rec["position_usd"] / max(rec.get("account_value") or 0, 1)
+    lev = _acct_lev(rec)
     t = datetime.fromisoformat(rec["ts"]).timestamp()
     others = {r["user"]: r["position_usd"] for r in journal
               if r.get("event") == "FLAG" and r["coin"] == rec["coin"] and r["side"] == rec["side"]
@@ -396,7 +402,7 @@ async def _alert(rec: Dict):
     # >= $50k at <= 5x (position / account value); the rest stays in the journal + Friday summary.
     if (rec.get("hedge") or {}).get("ratio", 0) >= HEDGE_MIN:
         return  # pair/spread trade: journal + page only
-    lev = rec["position_usd"] / max(rec.get("account_value") or 0, 1)
+    lev = _acct_lev(rec)
     if not huge and (rec.get("deposits_usd", 0) < MIN_TG_DEPOSIT or lev > MAX_TG_LEVERAGE):
         return
     today = rec["ts"][:10]
