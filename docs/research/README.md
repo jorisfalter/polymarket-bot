@@ -17,6 +17,8 @@ Distilled summaries of trading strategies, insider patterns, and platform ideas 
 | [oil-geo-spikes.md](oil-geo-spikes.md) | Olie-spikes: alleen aanhoudende fysieke flow-reductie continueert (5/5, +14.2% d10); dreiging/risk-premium rot weg. "Koop barrels, geen headlines." |
 | [camillo-social-arbitrage.md](camillo-social-arbitrage.md) | Social arbitrage (Camillo, MFM jul 2026). Wikipedia-aandachtspiek → aandeel: geen edge (n=157, alle t<1.5). Gebouwd als judgement-lane (dagelijkse Claude-sentinel, paper, /stocks). |
 
+| [small-niche-and-classic-strategies.md](small-niche-and-classic-strategies.md) | Listing-familie (n=177) en 9 klassieke strategieën na kosten: listing-fade zwakker dan gedacht (+1,0%, t=0,9), alleen ETF-trend haalt de lat. |
+
 ## Adding a new research doc
 1. One file per idea. Name it `<author>-<topic>.md` or `<case-slug>.md`.
 2. Start with `**Source:** <url>` line so we can trace back.

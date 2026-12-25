@@ -1,5 +1,7 @@
 # Listing-pump fade on Hyperliquid (2026-11-18)
 
+> **2026-12-25: zwakker dan hieronder.** Met alle Upbit-listings incl. munten die niet (meer) op HL staan: n=177, +1,0%, t=0,9; 2026 -1,3%. Zie `small-niche-and-classic-strategies.md`.
+
 Joris pushed back on "you can't make money on listings": a bot has more than enough time.
 He was right that the bot case was untested. Result: buying after the announcement doesn't
 pay, but **shorting the pump does**, and it doesn't need speed.
