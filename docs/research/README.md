@@ -19,6 +19,8 @@ Distilled summaries of trading strategies, insider patterns, and platform ideas 
 
 | [small-niche-and-classic-strategies.md](small-niche-and-classic-strategies.md) | Listing-familie (n=177) en 9 klassieke strategieën na kosten: listing-fade zwakker dan gedacht (+1,0%, t=0,9), alleen ETF-trend haalt de lat. |
 
+| [relative-value-scan.md](relative-value-scan.md) | Jane Street-scan: prijsgaten en funding-verschillen na kosten weg; dunne HIP-3-markten geven makers 20-56 bps (nog niet bewezen). |
+
 ## Adding a new research doc
 1. One file per idea. Name it `<author>-<topic>.md` or `<case-slug>.md`.
 2. Start with `**Source:** <url>` line so we can trace back.
