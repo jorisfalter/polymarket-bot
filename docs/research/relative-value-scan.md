@@ -26,4 +26,4 @@ er door onze prijs heen wordt gehandeld.
   GigaDevice (-12 tot +13%) en OpenAI (+9%) zijn geen betrouwbare arbitrage: het gat blijft lang open; mogelijk ander contract, niet nagegaan.
 - Funding-verschil HL vs Binance, 48 munten, 60 dagen: >=0,1%/dag, 3 dagen: +0,17% gemiddeld maar 26% raak; 7 dagen: -0,06%.
 - Polymarket, alle uitkomsten samen kopen: laagste som 1,00, dus geen gratis geld (1000 events).
-- Niet getest: uitkomstmarkten op HL (HIP-4) tegen Polymarket; vooral sport, tot ~$1M/dag.
+- Prijsweddenschappen op HL (HIP-4) apart getest: `hip4-outcome-pricing.md`. Sport tegen Polymarket is niet getest.

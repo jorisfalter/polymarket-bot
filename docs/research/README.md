@@ -21,6 +21,8 @@ Distilled summaries of trading strategies, insider patterns, and platform ideas 
 
 | [relative-value-scan.md](relative-value-scan.md) | Jane Street-scan: prijsgaten en funding-verschillen na kosten weg; dunne HIP-3-markten geven makers 20-56 bps (nog niet bewezen). |
 
+| [hip4-outcome-pricing.md](hip4-outcome-pricing.md) | Prijsweddenschappen op Hyperliquid tegen echte opties: niet te duur, verschillen van enkele centen, diepte $1-$150. Geen bot. |
+
 ## Adding a new research doc
 1. One file per idea. Name it `<author>-<topic>.md` or `<case-slug>.md`.
 2. Start with `**Source:** <url>` line so we can trace back.
