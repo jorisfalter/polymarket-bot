@@ -524,6 +524,11 @@ async def weekly_summary():
         lines.append(hf_line())
     except Exception as e:
         logger.warning(f"pm_insider: hl_follow weekly failed: {e}")
+    try:
+        from .mm_paper import weekly_line as mm_line
+        lines.append(mm_line())
+    except Exception as e:
+        logger.warning(f"pm_insider: mm_paper weekly failed: {e}")
     try:   # 15/12 (Joris "bouwen maar"): Chipotle grill tracker, until the Q4 report (early Feb 2027)
         import json as _j
         p = Path(__file__).resolve().parent.parent / "data" / "cmg_tracker.jsonl"
