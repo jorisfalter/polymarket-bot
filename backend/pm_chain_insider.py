@@ -288,6 +288,101 @@ async def _alert(rec: Dict):
         logger.warning(f"pm_insider: telegram failed: {e}")
 
 
+# Joris 2026-12-27 ("waarom gingen hier geen alarmbellen af"): on 23/12 two brand-new wallets bought $9.8k of
+# Cuba longshots 8 minutes apart, two days before the price doubled. Each was judged alone ($5k < BIG_TG_USD) and
+# the first was journaled at $500 because its other buys came minutes later. Rule: >= 2 fresh wallets, same theme
+# (proper noun in the question), side bought <= 35c, first flags <= 60 min apart, each >= $500 and together >= $5k
+# (real purchases re-read 5 min after the flag). Backtest 1-27/12: 2 alarms (Satoshi 5/12, Cuba 23/12); picked
+# after seeing Cuba, so not proof. Fed excluded: constant flow of lottery tickets around meetings.
+CLUSTER_WIN_S, CLUSTER_PX, CLUSTER_MIN_EACH, CLUSTER_MIN_SUM = 3600, 0.35, 500, 5000
+CLUSTER_TG_PER_DAY, CLUSTER_COOLDOWN_S, CLUSTER_DELAY_S = 2, 48 * 3600, 300
+CLUSTER_SKIP = {"Fed"}
+_THEME_STOP = set("""Will The US U.S. U.S USA Trump Donald President December January February March April June July August
+September October November May Yes No By In Of On Before After Over Under Above Below Between How What Which Who When Up
+Down Out Ex Prime Minister Secretary State Democratic Republican Democrats Republicans Party House Senate Supreme Court
+Leader American United States Presidential Election Nominee More Less Than Any New World Day Week CEO Company Market Cap
+IPO FDV Best Top First Next High Low Hit Win And For Bitcoin""".split())
+_THEME_ALIAS = {"Cuban": "Cuba", "Iranian": "Iran", "Israeli": "Israel", "Russian": "Russia", "Ukrainian": "Ukraine",
+                "Venezuelan": "Venezuela", "Chinese": "China", "Taiwanese": "Taiwan"}
+_cluster_tasks: set = set()
+
+
+def _themes(q: str) -> set:
+    out = set()
+    for w in re.findall(r"[A-ZÀ-Ý][\w'’À-ÿ.-]*", q or ""):
+        w = re.sub(r"['’]s$", "", w).strip(".-")
+        if len(w) >= 3 and w not in _THEME_STOP:
+            out.add(_THEME_ALIAS.get(w, w))
+    return out - CLUSTER_SKIP
+
+
+def _cluster_candidates(rec: Dict, j: List[Dict]) -> Dict[str, Dict[str, Dict]]:
+    """theme -> {wallet: flag} for themes with >= 2 fresh wallets inside the window and no recent alarm."""
+    fl = [r for r in j if r.get("event") == "FLAG" and r.get("pattern", "fresh_wallet") == "fresh_wallet"
+          and r.get("avg_px") and r["avg_px"] <= CLUSTER_PX and 0 <= rec["t"] - r["t"] <= CLUSTER_WIN_S]
+    recent = {t for r in j if r.get("event") == "CLUSTER" and rec["t"] - r["t"] < CLUSTER_COOLDOWN_S for t in r["themes"]}
+    out = {}
+    for th in _themes(rec["question"]) - recent:
+        ws = {r["user"]: r for r in fl if th in _themes(r["question"])}
+        ws[rec["user"]] = rec
+        if len(ws) >= 2:
+            out[th] = ws
+    return out
+
+
+async def _theme_buys(c: httpx.AsyncClient, user: str, th: str, since: float) -> Tuple[float, List[str]]:
+    j = (await c.get(f"{DATA_API}/activity", params={"user": user, "limit": 500})).json()
+    usd, qs = 0.0, defaultdict(float)
+    for x in j.get("data", []):
+        if x.get("type") == "TRADE" and x["timestamp"] >= since and x["price"] <= CLUSTER_PX and th in _themes(x.get("title")):
+            v = x["usdc_size"] * (1 if x["side"] == "BUY" else -1)
+            usd += v
+            qs[f"{x['title']} → {x['outcome']}"] += v
+    return usd, [f"{q}: ${v:,.0f}" for q, v in sorted(qs.items(), key=lambda z: -z[1]) if v > 0]
+
+
+async def _cluster_check(rec: Dict, delay: float = CLUSTER_DELAY_S, send: bool = True) -> Optional[Dict]:
+    try:
+        if not _cluster_candidates(rec, _read()):
+            return None
+        await asyncio.sleep(delay)
+        async with httpx.AsyncClient(timeout=20) as c:
+            for th, ws in _cluster_candidates(rec, _read()).items():
+                got = {}
+                for u in ws:
+                    usd, qs = await _theme_buys(c, u, th, rec["t"] - 3 * 86400)
+                    if usd >= CLUSTER_MIN_EACH:
+                        got[u] = (round(usd), qs)
+                total = sum(v[0] for v in got.values())
+                if len(got) < 2 or total < CLUSTER_MIN_SUM:
+                    continue
+                mins = round((max(ws[u]["t"] for u in got) - min(ws[u]["t"] for u in got)) / 60)
+                j = _read()
+                sent = sum(1 for r in j if r.get("event") == "CLUSTER" and r["ts"][:10] == _now_iso()[:10] and r.get("sent"))
+                out = {"event": "CLUSTER", "ts": _now_iso(), "t": time.time(), "themes": sorted(_themes(rec["question"])),
+                       "theme": th, "wallets": {u: v[0] for u, v in got.items()}, "usd": total, "minutes": mins,
+                       "bets": {u: v[1] for u, v in got.items()}, "sent": send and sent < CLUSTER_TG_PER_DAY}
+                if not send:
+                    return out
+                _append(out)
+                text = f"{len(got)} fresh wallets bought ${total:,} of longshots on '{th}' within {mins} min: " + \
+                       " | ".join(q for v in got.values() for q in v[1][:3])
+                with SENTINEL_TRIGGERS.open("a") as f:
+                    f.write(json.dumps({"ts": out["ts"], "source": "polymarket", "pattern": "fresh_wallet_cluster",
+                                        "text": "Polymarket CLUSTER (judge together, not one by one): " + text}) + "\n")
+                if out["sent"]:
+                    from .integrations import send_telegram
+                    body = "\n\n".join(f"<a href=\"https://polymarket.com/profile/{u}\">wallet {i}</a>, ${v[0]:,}:\n" +
+                                       "\n".join("• " + _esc(q) for q in v[1][:4]) for i, (u, v) in enumerate(got.items(), 1))
+                    await send_telegram(f"🚨 <b>Polymarket: {len(got)} nieuwe wallets, zelfde gok: {_esc(th)}</b>\n"
+                                        f"Samen ${total:,}, binnen {mins} minuten van elkaar\n\n{body}\n\n"
+                                        f"<i>Mogelijk voorkennis, geen bewijs. Check het nieuws.</i>", disable_web_page_preview=True)
+                return out
+    except Exception as e:
+        logger.warning(f"pm_insider: cluster check failed: {str(e)[:200]}")
+    return None
+
+
 async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares: float, longshot: bool):
     _state["candidates"] += 1
     m = await _market(c, tok)
@@ -335,6 +430,10 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     logger.warning(f"pm_insider FLAG {m['question'][:60]} {m['outcome']} ${usd:,.0f} wallet {w['age_days']}d")
     if pattern == "fresh_wallet":
         await _alert(rec)
+        if rec["avg_px"] and rec["avg_px"] <= CLUSTER_PX:
+            t = asyncio.create_task(_cluster_check(rec))
+            _cluster_tasks.add(t)
+            t.add_done_callback(_cluster_tasks.discard)
     elif conc >= CONC_TG_MIN and usd >= CONC_TG_MIN_USD and not _is_gambler(rec):
         await _alert_conc(rec)
     _trigger_sentinel(rec)
