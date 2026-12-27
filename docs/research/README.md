@@ -23,6 +23,8 @@ Distilled summaries of trading strategies, insider patterns, and platform ideas 
 
 | [hip4-outcome-pricing.md](hip4-outcome-pricing.md) | Prijsweddenschappen op Hyperliquid tegen echte opties: niet te duur, verschillen van enkele centen, diepte $1-$150. Geen bot. |
 
+| [cuba-proxies.md](cuba-proxies.md) | Welke markten met ons geld bewegen bij een Amerikaanse actie tegen Cuba: geen goede proxy op Hyperliquid. |
+
 ## Adding a new research doc
 1. One file per idea. Name it `<author>-<topic>.md` or `<case-slug>.md`.
 2. Start with `**Source:** <url>` line so we can trace back.
