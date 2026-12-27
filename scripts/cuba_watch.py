@@ -67,6 +67,7 @@ def price_alarms(st, ms, t):
         if commit:
             msgs.append(f"<b>{p*100:.0f}%</b>{why}: <a href=\"https://polymarket.com/event/{m['slug']}\">{m['q']}</a>")
             commits.append(commit)
+            commits.append(("jumped", c, t))    # a level alarm also counts as the jump alarm
     if msgs:                                    # several markets jump together: one message
         return [("🇨🇺 <b>Cuba-kansen springen omhoog</b>\n" + "\n".join(msgs) +
                  "\nLet op: dit zijn marktprijzen, geen bevestigd nieuws.", True, commits)]
