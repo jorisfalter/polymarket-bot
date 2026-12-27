@@ -330,15 +330,17 @@ def _cluster_candidates(rec: Dict, j: List[Dict]) -> Dict[str, Dict[str, Dict]]:
     return out
 
 
-async def _theme_buys(c: httpx.AsyncClient, user: str, th: str, since: float) -> Tuple[float, List[str]]:
+async def _theme_buys(c: httpx.AsyncClient, user: str, th: str, since: float) -> Tuple[float, List[str], Dict[str, Dict]]:
     j = (await c.get(f"{DATA_API}/activity", params={"user": user, "limit": 500})).json()
-    usd, qs = 0.0, defaultdict(float)
+    usd, qs, toks = 0.0, defaultdict(float), {}
     for x in j.get("data", []):
         if x.get("type") == "TRADE" and x["timestamp"] >= since and x["price"] <= CLUSTER_PX and th in _themes(x.get("title")):
             v = x["usdc_size"] * (1 if x["side"] == "BUY" else -1)
             usd += v
-            qs[f"{x['title']} → {x['outcome']}"] += v
-    return usd, [f"{q}: ${v:,.0f}" for q, v in sorted(qs.items(), key=lambda z: -z[1]) if v > 0]
+            q = f"{x['title']} → {x['outcome']}"
+            qs[q] += v
+            toks.setdefault(x["token_id"], {"q": q, "usd": 0.0})["usd"] += v
+    return usd, [f"{q}: ${v:,.0f}" for q, v in sorted(qs.items(), key=lambda z: -z[1]) if v > 0], toks
 
 
 async def _cluster_check(rec: Dict, delay: float = CLUSTER_DELAY_S, send: bool = True) -> Optional[Dict]:
@@ -348,11 +350,13 @@ async def _cluster_check(rec: Dict, delay: float = CLUSTER_DELAY_S, send: bool =
         await asyncio.sleep(delay)
         async with httpx.AsyncClient(timeout=20) as c:
             for th, ws in _cluster_candidates(rec, _read()).items():
-                got = {}
+                got, tokens = {}, {}
                 for u in ws:
-                    usd, qs = await _theme_buys(c, u, th, rec["t"] - 3 * 86400)
+                    usd, qs, toks = await _theme_buys(c, u, th, rec["t"] - 3 * 86400)
                     if usd >= CLUSTER_MIN_EACH:
                         got[u] = (round(usd), qs)
+                        for tk, v in toks.items():
+                            tokens.setdefault(tk, {"q": v["q"], "usd": 0.0})["usd"] += v["usd"]
                 total = sum(v[0] for v in got.values())
                 if len(got) < 2 or total < CLUSTER_MIN_SUM:
                     continue
@@ -361,10 +365,16 @@ async def _cluster_check(rec: Dict, delay: float = CLUSTER_DELAY_S, send: bool =
                 sent = sum(1 for r in j if r.get("event") == "CLUSTER" and r["ts"][:10] == _now_iso()[:10] and r.get("sent"))
                 out = {"event": "CLUSTER", "ts": _now_iso(), "t": time.time(), "themes": sorted(_themes(rec["question"])),
                        "theme": th, "wallets": {u: v[0] for u, v in got.items()}, "usd": total, "minutes": mins,
-                       "bets": {u: v[1] for u, v in got.items()}, "sent": send and sent < CLUSTER_TG_PER_DAY}
+                       "bets": {u: v[1] for u, v in got.items()}, "tokens": tokens,
+                       "sent": send and sent < CLUSTER_TG_PER_DAY}
                 if not send:
                     return out
                 _append(out)
+                try:   # paper only: $100 per alarm; its 15-min job retries when this fails
+                    from .pm_cluster_paper import enter
+                    await enter(out)
+                except Exception as e:
+                    logger.warning(f"pm_insider: cluster paper entry failed: {str(e)[:200]}")
                 text = f"{len(got)} fresh wallets bought ${total:,} of longshots on '{th}' within {mins} min: " + \
                        " | ".join(q for v in got.values() for q in v[1][:3])
                 with SENTINEL_TRIGGERS.open("a") as f:
@@ -628,6 +638,11 @@ async def weekly_summary():
         lines.append(mm_line())
     except Exception as e:
         logger.warning(f"pm_insider: mm_paper weekly failed: {e}")
+    try:
+        from .pm_cluster_paper import weekly_line as cp_line
+        lines.append(cp_line())
+    except Exception as e:
+        logger.warning(f"pm_insider: cluster paper weekly failed: {e}")
     try:   # 15/12 (Joris "bouwen maar"): Chipotle grill tracker, until the Q4 report (early Feb 2027)
         import json as _j
         p = Path(__file__).resolve().parent.parent / "data" / "cmg_tracker.jsonl"
