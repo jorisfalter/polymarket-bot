@@ -628,6 +628,9 @@ async def lifespan(app: FastAPI):
     from . import pm_cluster_paper   # Joris 27/12: follow every Polymarket cluster alarm with $100 on paper
     scheduler.add_job(pm_cluster_paper.run_cycle, 'interval', minutes=15, id='pm_cluster_paper_job',
                       max_instances=1, coalesce=True)
+    from . import pm_fresh_paper   # Joris 31/12: follow >=$5k bets of brand-new accounts with $100 on paper
+    scheduler.add_job(pm_fresh_paper.run_cycle, 'interval', minutes=15, id='pm_fresh_paper_job',
+                      max_instances=1, coalesce=True)
     from . import mm_paper   # Joris 26/12: paper market maker on 10 thin HIP-3 markets, no orders
     mm_paper_task = asyncio.create_task(mm_paper.run_forever())
     from . import vol_premium   # Joris 15/12: paper lane, long SVXY when the VIX is in its top 20%, 20 days
@@ -1672,6 +1675,12 @@ async def mm_paper_status():
 @app.get("/api/pm-cluster-paper/status")
 async def pm_cluster_paper_status():
     from .pm_cluster_paper import get_status
+    return await asyncio.to_thread(get_status)
+
+
+@app.get("/api/pm-fresh-paper/status")
+async def pm_fresh_paper_status():
+    from .pm_fresh_paper import get_status
     return await asyncio.to_thread(get_status)
 
 

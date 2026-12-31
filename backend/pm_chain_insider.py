@@ -449,9 +449,43 @@ async def _check(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares:
     _trigger_sentinel(rec)
 
 
+# Joris 31/12: brand-new account, >= $5k on one outcome at <= 35c -> followed on paper (pm_fresh_paper).
+# Own check, separate from the flags: a wallet flagged at $500 is deduped there and its growth to $5k went unseen.
+BIG_FRESH_AGE_D = 1.0
+BIG_FRESH_SKIP_TAGS = {"sports", "crypto", "crypto-prices", "weather", "up-or-down", "mentions", "mention-markets",
+                       "tweets-markets", "recurring", "games", "elections", "global-elections", "midterms",
+                       "main-election", "primaries", "world-elections", "house-elections", "primary-elections",
+                       "us-presidential-election", "movies", "box-office", "senate-midterms", "governor-midterms",
+                       "nov-4-elections"}
+_big_checked: Dict[Tuple[str, str], float] = {}
+
+
+async def _big_fresh(c: httpx.AsyncClient, owner: str, tok: str, usd: float, shares: float):
+    m = await _market(c, tok)
+    if not m or m["sports"] or m["crypto_short"]:
+        return
+    if m["event_slug"] and await _event_tags(c, m["event_slug"]) & BIG_FRESH_SKIP_TAGS:
+        return
+    if any(r.get("event") == "FRESH_BIG" and r["user"] == owner and r["tok"] == tok for r in _read()):
+        return
+    w = await _wallet(c, owner)
+    if not w or w["age_days"] > BIG_FRESH_AGE_D:
+        return
+    rec = {"event": "FRESH_BIG", "ts": _now_iso(), "t": time.time(), "user": owner, "tok": tok,
+           "question": m["question"], "outcome": m["outcome"], "event_slug": m["event_slug"],
+           "condition_id": m["condition_id"], "market_end": m["end"], "market_volume": m["volume"],
+           "usd": round(usd), "avg_px": round(usd / shares, 4), "wallet_age_days": w["age_days"]}
+    _append(rec)
+    try:   # paper only; the 15-min job retries when this fails
+        from .pm_fresh_paper import enter
+        await enter(rec)
+    except Exception as e:
+        logger.warning(f"pm_insider: fresh paper entry failed: {str(e)[:200]}")
+
+
 async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):
     now = time.time()
-    todo = []
+    todo, big = [], {}
     for f in fills:
         if not f["buy"] or f["shares"] <= 0:
             continue
@@ -461,6 +495,10 @@ async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):
         while dq and dq[0][0] < now - WINDOW_S:
             dq.popleft()
         usd = sum(x[1] for x in dq)
+        sh = sum(x[2] for x in dq)
+        if usd >= MIN_USD and usd / sh <= CLUSTER_PX and (k in big or now - _big_checked.get(k, 0) > 3600):
+            _big_checked[k] = now
+            big[k] = (usd, sh)
         lo = [x for x in dq if x[2] and x[1] / x[2] <= LONGSHOT_PX]
         lo_sh, lo_usd = sum(x[2] for x in lo), sum(x[1] for x in lo)
         longshot = lo_sh >= LONGSHOT_SHARES and lo_usd >= LONGSHOT_MIN_USD
@@ -472,6 +510,12 @@ async def _on_fills(c: httpx.AsyncClient, fills: List[Dict]):
             await _check(c, *t)
         except Exception as e:
             logger.warning(f"pm_insider: check failed: {str(e)[:200]}")
+    for (owner, tok), (usd, sh) in big.items():
+        try:
+            await _big_fresh(c, owner, tok, usd, sh)
+        except Exception as e:
+            _big_checked.pop((owner, tok), None)   # retried on the next fill
+            logger.warning(f"pm_insider: big-fresh check failed: {str(e)[:200]}")
 
 
 def _prune():
@@ -480,6 +524,8 @@ def _prune():
         del _flows[k]
     for k in [k for k, t in _checked.items() if t < cut]:
         del _checked[k]
+    for k in [k for k, t in _big_checked.items() if t < cut]:
+        del _big_checked[k]
     if len(_markets) > 20000:
         _markets.clear()
 
@@ -643,6 +689,11 @@ async def weekly_summary():
         lines.append(cp_line())
     except Exception as e:
         logger.warning(f"pm_insider: cluster paper weekly failed: {e}")
+    try:
+        from .pm_fresh_paper import weekly_line as fp_line
+        lines.append(fp_line())
+    except Exception as e:
+        logger.warning(f"pm_insider: fresh paper weekly failed: {e}")
     try:   # 15/12 (Joris "bouwen maar"): Chipotle grill tracker, until the Q4 report (early Feb 2027)
         import json as _j
         p = Path(__file__).resolve().parent.parent / "data" / "cmg_tracker.jsonl"
