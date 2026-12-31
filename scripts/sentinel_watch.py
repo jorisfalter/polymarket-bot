@@ -102,7 +102,7 @@ def main():
             spent = d["chain_stats"]["spent_txo_count"] + d["mempool_stats"]["spent_txo_count"]
             if spent > st.get("canary", {}).get(addr, 0):
                 import subprocess
-                subprocess.run(["python3", "scripts/send_telegram.py",
+                subprocess.run(stdout=subprocess.DEVNULL, args=["python3", "scripts/send_telegram.py",
                                 f"🚨🚨 <b>SATOSHI-MUNTEN BEWEGEN</b>: {label} <code>{addr}</code> geeft uit "
                                 f"({spent} uitgaven, mempool of chain). Iemand heeft de sleutel of ECC is gekraakt. "
                                 f"https://mempool.space/address/{addr}"], timeout=30)
@@ -141,7 +141,7 @@ def main():
             if not first_news and sent_now < 4 and _agency_alert(h, st):
                 import subprocess
                 sent_now += 1
-                subprocess.run(["python3", "scripts/send_telegram.py",
+                subprocess.run(stdout=subprocess.DEVNULL, args=["python3", "scripts/send_telegram.py",
                                 "🏛️ <b>Instantie, cryptografie-verhaal</b>: " + html.escape(h)], timeout=30)
                 out.append("NEWS (official body, post-quantum story): " + h)
             elif not first_news and any(w in key for w in STRONG):
